@@ -13,78 +13,34 @@
 <body>
   <main>
     <h1>目の写真</h1>
-    <p class="note">目を撮って、大きさをそろえ、縦に引き延ばして表示します。映像と写真はこの端末の中だけで扱い、送信しません。</p>
-    <details>
-      <summary>撮り方</summary>
-      <ol>
-        <li>下の「右目」か「左目」を押して、カメラを許可します。</li>
-        <li>顔の全体が映る所(20cm くらい)から、ゆっくり近づけます。選んだ目が大きく映ります。</li>
-        <li>目を開けて 1 秒ほど止まると、自動で撮れます。</li>
-      </ol>
-    </details>
-    <div class="row">
-      <button id="shootR" type="button">右目を撮影する</button>
-      <button id="shootL" type="button">左目を撮影する</button>
-    </div>
-    <section id="camera" hidden>
-      <p id="guide" aria-live="polite"></p>
+    <p class="note">左目、右目の順に自動で撮ります。映像と写真はこの端末の中だけで扱い、送信しません。</p>
+    <section id="camera">
+      <p id="guide" aria-live="polite">カメラを準備しています</p>
+      <p id="sub" aria-live="polite">カメラの許可が出たら「許可」を押してください</p>
       <div id="stage">
         <canvas id="zoom" width="720" height="504" role="img" aria-label="撮る目を拡大した映像"></canvas>
         <canvas id="inset" width="240" height="320" hidden aria-hidden="true"></canvas>
       </div>
       <div id="bar"><i id="barFill"></i></div>
-      <div class="row">
-        <button id="now" type="button">今すぐ撮る</button>
-        <button id="stop" type="button" class="sub">中止</button>
-      </div>
+      <button id="now" type="button" class="sub" disabled>今すぐ撮る</button>
       <p id="camInfo" class="note"></p>
     </section>
     <video id="video" autoplay playsinline muted></video>
-    <details id="still">
-      <summary>画素をもっと多くしたい時</summary>
-      <p class="note">iPhone 標準の撮影画面で撮ります。画素は多くなりますが、自動では撮れず、目の位置は指で指定します。</p>
-      <div class="row">
-        <label class="pick">右目を標準の画面で撮る<input id="fileR" type="file" accept="image/*" capture="user"></label>
-        <label class="pick">左目を標準の画面で撮る<input id="fileL" type="file" accept="image/*" capture="user"></label>
-      </div>
-    </details>
-    <p id="status" aria-live="polite"></p>
-    <section id="picker" hidden>
-      <p id="step" aria-live="polite"></p>
-      <canvas id="photo"></canvas>
-      <div class="row">
-        <button id="whole" type="button" class="sub">全体で指定する</button>
-        <button id="redo" type="button" class="sub">やり直す</button>
-      </div>
-    </section>
-    <section id="results" hidden>
-      <label for="stretch">縦の引き延ばし <b id="stretchValue">2</b> 倍</label>
-      <input id="stretch" type="range" min="1" max="4" step="0.5" value="2">
-      <div id="eyeR" class="eye" hidden>
-        <h2>右目</h2>
-        <p class="cap">切り出したまま</p>
-        <canvas id="rawR"></canvas>
-        <p class="cap">標準の大きさで、縦に引き延ばし</p>
-        <canvas id="wideR"></canvas>
-        <p id="infoR" class="note"></p>
-        <div class="row">
-          <button id="saveRawR" type="button">切り出しを保存</button>
-          <button id="saveWideR" type="button">引き延ばしを保存</button>
-        </div>
-      </div>
+    <section id="results">
       <div id="eyeL" class="eye" hidden>
         <h2>左目</h2>
-        <p class="cap">切り出したまま</p>
         <canvas id="rawL"></canvas>
-        <p class="cap">標準の大きさで、縦に引き延ばし</p>
-        <canvas id="wideL"></canvas>
         <p id="infoL" class="note"></p>
-        <div class="row">
-          <button id="saveRawL" type="button">切り出しを保存</button>
-          <button id="saveWideL" type="button">引き延ばしを保存</button>
-        </div>
+        <button id="saveL" type="button">左目を保存</button>
+      </div>
+      <div id="eyeR" class="eye" hidden>
+        <h2>右目</h2>
+        <canvas id="rawR"></canvas>
+        <p id="infoR" class="note"></p>
+        <button id="saveR" type="button">右目を保存</button>
       </div>
     </section>
+    <button id="retry" type="button" hidden>撮り直す</button>
     <footer><span id="version"></span></footer>
   </main>
   <script type="module" src="app.js"></script>

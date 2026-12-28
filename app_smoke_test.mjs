@@ -1,4 +1,4 @@
-// 画面の試験(ヘッドレス Edge)。写真は、この試験が作る絵(目の形の代わりの丸と点)。本物の写真は使わない
+// 画面の試験(ヘッドレス Edge)。映像は、この試験が描く絵(右目の所に青い丸、左目の所に赤い丸)。顔の点も作り物。本物の映像は使わない
 import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
@@ -42,71 +42,6 @@ try {
   await send("Runtime.enable"); await send("Page.enable"); await send("Network.enable"); await send("Log.enable");
   const size = (width, height, mobile) => send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile });
   await size(390, 844, true);
-  await send("Page.navigate", { url: "http://" + host + "/" }); await sleep(800);
-
-  check("A1 最初は、写真の欄と結果の欄が出ていない", await ev(`document.getElementById("picker").hidden && document.getElementById("results").hidden`));
-
-  check("A19 ボタンは撮影で、内側カメラを直接開く指定になっている", await ev(`["fileR","fileL"].every((i) => { const e = document.getElementById(i); return e.getAttribute("capture") === "user" && /標準の画面で撮る/.test(e.parentElement.textContent); })`));
-
-  // 3024×4032 の写真。目の両端は、8度傾けて 600 画素離す(赤い点)。真ん中に、半径 100 の黒い丸(黒目)
-  const T = (8 * Math.PI) / 180, mid = { x: 1400, y: 1800 }, L = 600;
-  const P = { x: mid.x - 300 * Math.cos(T), y: mid.y - 300 * Math.sin(T) }, Q = { x: mid.x + 300 * Math.cos(T), y: mid.y + 300 * Math.sin(T) };
-  const give = (input) => ev(`new Promise((done) => { const c = document.createElement("canvas"); c.width = 3024; c.height = 4032; const g = c.getContext("2d");
-    g.fillStyle = "rgb(200,160,135)"; g.fillRect(0, 0, 3024, 4032);
-    g.fillStyle = "#101010"; g.beginPath(); g.arc(${mid.x}, ${mid.y}, 100, 0, 7); g.fill();
-    g.fillStyle = "#ff0000"; for (const [x, y] of [[${P.x}, ${P.y}], [${Q.x}, ${Q.y}]]) { g.beginPath(); g.arc(x, y, 12, 0, 7); g.fill(); }
-    c.toBlob((b) => { const dt = new DataTransfer(); dt.items.add(new File([b], "eye.jpg", { type: "image/jpeg" })); const i = document.getElementById("${input}"); i.files = dt.files; i.dispatchEvent(new Event("change")); setTimeout(done, 900); }, "image/jpeg", 0.95); })`);
-  const tap = (p) => ev(`(() => { const c = document.getElementById("photo"), r = c.getBoundingClientRect(), v = window.__eye().view; c.dispatchEvent(new MouseEvent("click", { clientX: r.left + ((${p.x} - v.x) / v.w) * r.width, clientY: r.top + ((${p.y} - v.y) / v.h) * r.height, bubbles: true })); return true; })()`);
-  const st = () => ev("window.__eye()");
-
-  await give("fileR");
-  let s = await st();
-  check("A2 右目の写真を選ぶと、真ん中のタップを求める(全体を表示)", s.side === "R" && s.stage === "center" && s.view.w === 3024, JSON.stringify(s));
-  await tap(mid); await sleep(200); s = await st();
-  check("A3 真ん中をタップすると、そのまわりが拡大される", s.stage === "corners" && s.view.w === Math.round(3024 * 0.4), JSON.stringify(s));
-  await tap(Q); await tap(P); await sleep(400); s = await st();
-  check("A4 両端をタップすると、結果が出る(目の横幅は約600画素)", s.stage === "done" && Math.abs(s.eyes.R - 600) <= 8 && await ev(`!document.getElementById("eyeR").hidden && document.getElementById("eyeL").hidden`), JSON.stringify(s));
-
-  const look = (idName) => ev(`(() => { const c = document.getElementById("${idName}"), W = c.width, H = c.height, d = c.getContext("2d").getImageData(0, 0, W, H).data;
-    const red = [[0, 0, 0], [0, 0, 0]]; let x0 = W, x1 = 0, y0 = H, y1 = 0;
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = (y * W + x) * 4, r = d[i], g = d[i + 1], b = d[i + 2];
-      if (r > 200 && g < 70 && b < 70) { const s = red[x < W / 2 ? 0 : 1]; s[0] += x; s[1] += y; s[2]++; }
-      if (r < 60 && g < 60 && b < 60) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } }
-    return { W, H, red: red.map(([x, y, n]) => ({ x: x / n, y: y / n, n })), iw: x1 - x0 + 1, ih: y1 - y0 + 1 }; })()`);
-  const raw = await look("rawR"), wide = await look("wideR");
-  check("A5 切り出したままは、写真の画素のまま(約 840 × 420)。黒目は丸い", Math.abs(raw.W - 840) <= 12 && Math.abs(raw.H - 420) <= 8 && Math.abs(raw.ih / raw.iw - 1) < 0.06, JSON.stringify(raw));
-  check("A6 引き延ばしは 1400 × 1400。傾きが直り、両端は x=200 と 1200 の水平の位置", wide.W === 1400 && wide.H === 1400 && Math.abs(wide.red[0].x - 200) < 15 && Math.abs(wide.red[1].x - 1200) < 15 && Math.abs(wide.red[0].y - 700) < 20 && Math.abs(wide.red[1].y - 700) < 20, JSON.stringify(wide));
-  check("A7 黒目は、縦だけ 2 倍", Math.abs(wide.iw - 333) < 15 && Math.abs(wide.ih / wide.iw - 2) < 0.1, JSON.stringify(wide));
-  await ev(`(() => { const i = document.getElementById("stretch"); i.value = 4; i.dispatchEvent(new Event("input")); return true; })()`);
-  const four = await look("wideR");
-  check("A8 つまみを 4 にすると、縦が 4 倍になる", four.H === 2800 && Math.abs(four.ih / four.iw - 4) < 0.2 && (await ev(`document.getElementById("stretchValue").textContent`)) === "4", JSON.stringify(four));
-  check("A9 拡大していることを知らせる", /拡大しています/.test(await ev(`document.getElementById("infoR").textContent`)));
-
-  await give("fileL"); await tap(mid); await sleep(100); await tap(P); await tap(Q); await sleep(400);
-  check("A10 左目も別に出て、右目の結果は残る", await ev(`!document.getElementById("eyeL").hidden && !document.getElementById("eyeR").hidden && document.getElementById("wideL").height === 2800`), JSON.stringify(await st()));
-
-  await ev(`window.__saved = []; Object.defineProperty(navigator, "canShare", { value: undefined, configurable: true }); HTMLAnchorElement.prototype.click = function () { window.__saved.push(this.download); }; true`);
-  await ev(`document.getElementById("saveWideR").click(); document.getElementById("saveRawL").click(); true`); await sleep(1500);
-  const saved = await ev("window.__saved");
-  check("A11 保存ボタンで、右と左の区別がつく名前の PNG になる", saved.length === 2 && saved.some((n) => /^eye_right_wide_\d{8}_\d{6}\.png$/.test(n)) && saved.some((n) => /^eye_left_raw_\d{8}_\d{6}\.png$/.test(n)), JSON.stringify(saved));
-
-  await ev(`document.getElementById("redo").click(); true`); s = await st();
-  check("A12 「やり直す」で、真ん中のタップに戻る", s.stage === "center", JSON.stringify(s));
-  await tap(mid); await ev(`document.getElementById("whole").click(); true`); s = await st();
-  check("A13 「全体で指定する」で、全体に戻る", s.stage === "corners" && s.view.w === 3024, JSON.stringify(s));
-  await tap(P); await tap({ x: P.x + 2, y: P.y }); await sleep(200);
-  check("A14 2点が近すぎる時は、知らせて、やり直せる", /近すぎます/.test(await ev(`document.getElementById("status").textContent`)) && (await st()).stage === "corners");
-  await ev(`(() => { const i = document.getElementById("fileR"), dt = new DataTransfer(); dt.items.add(new File(["x"], "a.jpg", { type: "image/jpeg" })); i.files = dt.files; i.dispatchEvent(new Event("change")); return true; })()`); await sleep(500);
-  check("A15 読めないファイルは、知らせる", /読み込めませんでした/.test(await ev(`document.getElementById("status").textContent`)));
-
-  check("A16 スマホの幅で、横にはみ出さない", await ev(`document.documentElement.scrollWidth <= window.innerWidth`));
-  if (process.env.SHOT) {
-    await ev(`(() => { const i = document.getElementById("stretch"); i.value = 2; i.dispatchEvent(new Event("input")); scrollTo(0, 0); return true; })()`); await sleep(300);
-    fs.writeFileSync(path.join(process.env.SHOT, "eye_top.png"), Buffer.from((await send("Page.captureScreenshot", { format: "png" })).result.data, "base64"));
-    await ev(`document.getElementById("eyeR").scrollIntoView(); true`); await sleep(300);
-    fs.writeFileSync(path.join(process.env.SHOT, "eye_result.png"), Buffer.from((await send("Page.captureScreenshot", { format: "png" })).result.data, "base64"));
-  }
-  // ---- カメラで撮る。映像は、この試験が描く絵(右目の所に青い丸、左目の所に赤い丸)。顔の点も作り物 ----
   await send("Page.addScriptToEvaluateOnNewDocument", { source: `
     window.__scene = { open: 0.3, w: 220, noface: false, shake: false }; window.__tracks = [];
     navigator.mediaDevices.getUserMedia = async (c) => {
@@ -124,56 +59,67 @@ try {
       return { faceLandmarks: [list] }; } };
   ` });
   const open = async (query) => { await send("Page.navigate", { url: "http://" + host + "/" + query }); await sleep(900); };
+  const st = () => ev("window.__eye()");
   const text = (idName) => ev(`document.getElementById("${idName}").textContent`);
   const click = (idName) => ev(`document.getElementById("${idName}").click(); true`);
   const scene = (o) => ev(`Object.assign(window.__scene, ${JSON.stringify(o)}); true`);
   const until = async (expression, ms = 12000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await ev(expression)) return true; await sleep(100); } return false; };
+  const colors = () => ev(`(() => { const c = document.getElementById("zoom"), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let red = 0, blue = 0; for (let i = 0; i < d.length; i += 4) { if (d[i] > 200 && d[i + 1] < 70 && d[i + 2] < 70) red++; if (d[i + 2] > 200 && d[i] < 70 && d[i + 1] < 70) blue++; } return { red, blue }; })()`);
+  const shot = async (file) => { if (process.env.SHOT) fs.writeFileSync(path.join(process.env.SHOT, file), Buffer.from((await send("Page.captureScreenshot", { format: "png" })).result.data, "base64")); };
 
+  // 開く前に、顔のない場面にしておく
+  await send("Page.addScriptToEvaluateOnNewDocument", { source: "if (location.search.includes('fake')) window.__scene.noface = true;" });
   await open("?fake=1");
-  await scene({ noface: true });
-  await click("shootL");
-  check("B1 「左目を撮影する」で、カメラの欄が出る。内側カメラを頼む", await until(`!document.getElementById("camera").hidden && window.__eye().camera`) && (await ev("window.__asked.facingMode")) === "user");
-  await sleep(2000);
-  check("B2 顔がない時は撮らず、案内する", /^左目: 顔が見つかりません/.test(await text("guide")) && (await st()).camera, await text("guide"));
+  check("T1 開くと、ボタンを押さずに、内側カメラが始まり、左目から撮る", await until(`window.__eye().camera`) && (await st()).side === "L" && (await ev("window.__asked.facingMode")) === "user", JSON.stringify(await st()));
+  await sleep(1500);
+  check("T2 「左目を大きく開けてください」と出る", (await text("guide")) === "左目を大きく開けてください", await text("guide"));
+  check("T3 左右の撮影ボタン、ファイルの欄、引き延ばしのつまみはない", await ev(`!document.querySelector("#shootL, #shootR, input, #wideL, #stretch")`));
+  check("T4 顔がない時は撮らず、案内する", /顔が見つかりません/.test(await text("sub")) && (await st()).eyes.L === null, await text("sub"));
+  await click("now"); await sleep(200);
+  check("T5 顔がない時は「今すぐ撮る」でも撮らない", /撮れません/.test(await text("sub")) || (await st()).eyes.L === null);
   await scene({ noface: false, w: 110 }); await sleep(1800);
-  check("B3 目が小さい時は「近づけて」", /近づけて/.test(await text("guide")) && (await st()).camera, await text("guide"));
+  check("T6 目が小さい時は「近づけて」", /近づけて/.test(await text("sub")) && (await st()).eyes.L === null, await text("sub"));
   await scene({ w: 220, open: 0.05 }); await sleep(1800);
-  check("B4 目を閉じている時は「開けて」", /開けて/.test(await text("guide")) && (await st()).camera, await text("guide"));
+  check("T7 目を閉じている時は「もっと大きく開けて」", /大きく開けて/.test(await text("sub")) && (await st()).eyes.L === null, await text("sub"));
   await scene({ open: 0.3, shake: true }); await sleep(2200);
-  check("B5 動いている時は撮らない", (await st()).camera && (await st()).eyes.L === null, await text("guide"));
-  const colors = await ev(`(() => { const c = document.getElementById("zoom"), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let red = 0, blue = 0; for (let i = 0; i < d.length; i += 4) { if (d[i] > 200 && d[i + 1] < 70 && d[i + 2] < 70) red++; if (d[i + 2] > 200 && d[i] < 70 && d[i + 1] < 70) blue++; } return { red, blue }; })()`);
-  check("B6 拡大して見せるのは、左目(赤)だけ", colors.red > 3000 && colors.blue === 0, JSON.stringify(colors));
-  if (process.env.SHOT) { await ev(`document.getElementById("camera").scrollIntoView(); true`); await sleep(300); fs.writeFileSync(path.join(process.env.SHOT, "eye_camera.png"), Buffer.from((await send("Page.captureScreenshot", { format: "png" })).result.data, "base64")); }
+  check("T8 動いている時は撮らない", (await st()).eyes.L === null, await text("sub"));
+  const left = await colors();
+  check("T9 拡大して見せるのは、左目(赤)だけ", left.red > 3000 && left.blue === 0, JSON.stringify(left));
+  await ev(`scrollTo(0, 0); true`); await shot("eye_camera.png");
   await scene({ shake: false });
-  const taken = await until(`!!window.__eye().eyes.L`, 8000);
-  let e = await st();
-  check("B7 条件がそろうと自動で撮り、結果が出て、カメラは止まる", taken && !e.camera && Math.abs(e.eyes.L - 220) <= 2 && await ev(`window.__tracks.every((t) => t.readyState === "ended") && !document.getElementById("eyeL").hidden && document.getElementById("camera").hidden`), JSON.stringify(e));
-  const got = await ev(`(() => { const c = document.getElementById("rawL"), d = c.getContext("2d").getImageData(c.width / 2, c.height / 2, 1, 1).data; return { w: c.width, rgb: [d[0], d[1], d[2]] }; })()`);
-  check("B8 撮れた画像の真ん中は、左目(赤)。映像の画素のまま", got.rgb[0] > 200 && got.rgb[2] < 90 && Math.abs(got.w - 308) <= 3, JSON.stringify(got));
-  await scene({ open: 0.05 });
-  await click("shootR"); await until(`window.__eye().camera`); await sleep(700); await click("now"); await sleep(500);
-  e = await st();
-  check("B9 「今すぐ撮る」は、条件がそろわなくても撮る", !e.camera && Math.abs(e.eyes.R - 220) <= 2, JSON.stringify(e));
-  await scene({ noface: true });
-  await click("shootR"); await until(`window.__eye().camera`); await sleep(700); await click("now"); await sleep(500);
-  e = await st();
-  check("B10 顔が見つからないまま「今すぐ撮る」と、指で指定する画面になる", !e.camera && e.stage === "center" && await ev(`!document.getElementById("picker").hidden`), JSON.stringify(e));
-  await click("shootL"); await until(`window.__eye().camera`); await click("stop"); await sleep(300);
-  check("B11 「中止」で、カメラが止まる", !(await st()).camera && await ev(`window.__tracks.every((t) => t.readyState === "ended") && document.getElementById("camera").hidden`));
-  await ev(`window.__deny = true`); await click("shootL"); await sleep(600);
-  check("B12 カメラが許可されない時は、知らせる", /許可されていません/.test(await text("status")), await text("status"));
+  check("T10 条件がそろうと、左目が自動で撮れる", await until(`!!window.__eye().eyes.L`, 8000));
+  await sleep(300);
+  check("T11 続けて右目に移る(カメラは動いたまま、すぐには撮らない)", (await st()).camera && (await st()).side === "R" && (await st()).eyes.R === null && /左目を撮りました/.test(await text("guide")) && /次は右目/.test(await text("sub")), (await text("guide")) + " / " + (await text("sub")));
+  await sleep(500);
+  const right = await colors();
+  check("T12 次に拡大して見せるのは、右目(青)だけ", right.blue > 3000 && right.red === 0, JSON.stringify(right));
+  check("T13 右目も自動で撮れて、カメラが止まる", await until(`!!window.__eye().eyes.R && !window.__eye().camera`, 8000) && await ev(`window.__tracks.every((t) => t.readyState === "ended") && document.getElementById("camera").hidden && !document.getElementById("retry").hidden`), JSON.stringify(await st()));
+  const got = await ev(`["rawL", "rawR"].map((i) => { const c = document.getElementById(i), d = c.getContext("2d").getImageData(c.width / 2, c.height / 2, 1, 1).data; return { w: c.width, h: c.height, rgb: [d[0], d[1], d[2]] }; })`);
+  check("T14 撮れた画像は、左が赤、右が青。映像の画素のまま", got[0].rgb[0] > 200 && got[0].rgb[2] < 90 && got[1].rgb[2] > 200 && got[1].rgb[0] < 90 && Math.abs(got[0].w - 308) <= 3 && Math.abs(got[0].h - 176) <= 3, JSON.stringify(got));
+  check("T15 スマホの幅で、横にはみ出さない", await ev(`document.documentElement.scrollWidth <= window.innerWidth`));
+  await ev(`scrollTo(0, 0); true`); await sleep(300); await shot("eye_result.png");
+  await ev(`window.__saved = []; Object.defineProperty(navigator, "canShare", { value: undefined, configurable: true }); HTMLAnchorElement.prototype.click = function () { window.__saved.push(this.download); }; true`);
+  await click("saveL"); await click("saveR"); await sleep(1500);
+  const saved = await ev("window.__saved");
+  check("T16 保存ボタンで、左右の区別がつく名前の PNG になる", saved.length === 2 && saved.some((n) => /^eye_left_\d{8}_\d{6}\.png$/.test(n)) && saved.some((n) => /^eye_right_\d{8}_\d{6}\.png$/.test(n)), JSON.stringify(saved));
+  await scene({ noface: false, open: 0.05 });
+  await click("retry"); await until(`window.__eye().camera`); await sleep(700);
+  check("T17 「撮り直す」で、結果を消して左目から", (await st()).side === "L" && (await st()).eyes.L === null && await ev(`document.getElementById("eyeL").hidden`), JSON.stringify(await st()));
+  await click("now"); await sleep(300);
+  check("T18 「今すぐ撮る」は、条件がそろわなくても撮る", Math.abs((await st()).eyes.L - 220) <= 2 && (await st()).side === "R", JSON.stringify(await st()));
+
+  await open("?fake=1&deny=1");
+  await sleep(600);
+  check("T19 カメラが許可されない時は、知らせて「撮り直す」を出す", /許可されていません/.test(await text("sub")) && await ev(`!document.getElementById("retry").hidden`), await text("sub"));
 
   // 本物の顔の部品が読み込めて動くか(映像に顔はない)
   await open("");
-  await click("shootR");
-  const real3 = await until(`/顔が見つかりません/.test(document.getElementById("guide").textContent)`, 30000);
-  check("B13 本物の顔の部品が読み込めて、映像を調べる", real3, (await text("guide")) + " / " + (await text("status")));
-  await click("stop");
+  const real3 = await until(`/顔が見つかりません/.test(document.getElementById("sub").textContent)`, 30000);
+  check("T20 本物の顔の部品が読み込めて、映像を調べる", real3, (await text("guide")) + " / " + (await text("sub")));
 
-  // わざと読めないファイルを渡した時の記録は、エラーに数えない
-  const real = errors.filter((e) => !/blob:/.test(e) && !/^(INFO:|[IW]\d{4} )/.test(e));
-  check("A17 画面のエラーがない", real.length === 0, real.join(" | "));
-  check("A18 外部への通信がない", [...hosts].every((h) => h === host), [...hosts].join(" "));
+  const real = errors.filter((e) => !/^(INFO:|[IW]\d{4} )/.test(e));
+  check("T21 画面のエラーがない", real.length === 0, real.join(" | "));
+  check("T22 外部への通信がない", [...hosts].every((h) => h === host), [...hosts].join(" "));
 } catch (e) {
   check("試験が最後まで進む", false, e.message);
 } finally {

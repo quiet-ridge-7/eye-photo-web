@@ -38,8 +38,8 @@ export function sharpness(rgba, w, h) {
 
 // 1コマごとに update する。why: 今の状態、progress: 0〜1、keep: このコマを取っておく、done: 撮る
 export function createJudge(opt = JUDGE) {
-  let since = null, anchor = null, peak = 0, best = -1;
-  const reset = () => { since = null; anchor = null; best = -1; };
+  let since = null, anchor = null, peak = 0, best = null, widest = 0;
+  const reset = () => { since = null; anchor = null; best = null; widest = 0; };
   const no = (why) => { reset(); return { why, progress: 0, keep: false, done: false }; };
   return {
     reset,
@@ -53,8 +53,10 @@ export function createJudge(opt = JUDGE) {
       anchor ||= m.center;
       if (sharp < peak * opt.sharp) return { why: "blur", progress: since === null ? 0 : Math.min(0.99, (t - since) / opt.holdMs), keep: false, done: false };
       since ??= t;
-      const keep = sharp > best, progress = Math.min(1, (t - since) / opt.holdMs);
-      if (keep) best = sharp;
+      // 目をいちばん大きく開けた時の 95% 以上のコマの中から、いちばんくっきりしたものを残す
+      widest = Math.max(widest, m.open);
+      const keep = !best || best.open < widest * 0.95 || (m.open >= widest * 0.95 && sharp > best.sharp), progress = Math.min(1, (t - since) / opt.holdMs);
+      if (keep) best = { open: m.open, sharp };
       return { why: "hold", progress, keep, done: progress >= 1 };
     },
   };
