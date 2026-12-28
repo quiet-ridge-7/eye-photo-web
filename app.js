@@ -1,7 +1,7 @@
 // app.js — 写真を読み込み、目の位置を指定してもらい、切り出した画像と、引き延ばした画像を表示する
 import { EYE, frame, standardSize, matrix, box, rawBox, view } from "./eye.mjs";
 
-export const VERSION = "P1";
+export const VERSION = "P2";
 const $ = (id) => document.getElementById(id);
 const SIDES = { R: "right", L: "left" };
 const state = { side: null, img: null, url: "", stage: "", center: null, corners: [], eyes: { R: null, L: null }, stretch: 2 };
@@ -10,7 +10,7 @@ const photo = $("photo"), pctx = photo.getContext("2d");
 async function load(side, file) {
   const url = URL.createObjectURL(file), img = new Image();
   img.src = url;
-  try { await img.decode(); } catch { URL.revokeObjectURL(url); $("status").textContent = "この写真は読み込めませんでした。別の写真を選んでください"; return; }
+  try { await img.decode(); } catch { URL.revokeObjectURL(url); $("status").textContent = "この写真は読み込めませんでした。もう一度撮ってください"; return; }
   release();
   Object.assign(state, { side, img, url });
   $("status").textContent = "";

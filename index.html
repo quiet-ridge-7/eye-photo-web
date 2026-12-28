@@ -13,18 +13,18 @@
 <body>
   <main>
     <h1>目の写真</h1>
-    <p class="note">撮った写真から目を切り出し、大きさをそろえて、縦に引き延ばします。写真はこの端末の中だけで扱い、送信しません。</p>
+    <p class="note">その場で撮った写真から目を切り出し、大きさをそろえて、縦に引き延ばします。写真はこの端末の中だけで扱い、送信しません。</p>
     <details>
       <summary>撮り方</summary>
       <ol>
-        <li>「カメラ」を内側にして、フラッシュを切ります。</li>
+        <li>下の「右目」か「左目」を押すと、内側カメラが開きます。フラッシュは切ります。</li>
         <li>片目に近づけて(10〜20cm)、まつ毛がぼけない所で撮ります。</li>
-        <li>下の「右目」か「左目」を押して、その写真を選びます。</li>
+        <li>撮ったら「写真を使用」を押します。撮り直す時は「再撮影」です。</li>
       </ol>
     </details>
     <div class="row">
-      <label class="pick">右目の写真を選ぶ<input id="fileR" type="file" accept="image/*"></label>
-      <label class="pick">左目の写真を選ぶ<input id="fileL" type="file" accept="image/*"></label>
+      <label class="pick">右目を撮影する<input id="fileR" type="file" accept="image/*" capture="user"></label>
+      <label class="pick">左目を撮影する<input id="fileL" type="file" accept="image/*" capture="user"></label>
     </div>
     <p id="status" aria-live="polite"></p>
     <section id="picker" hidden>

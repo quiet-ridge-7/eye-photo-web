@@ -46,6 +46,8 @@ try {
 
   check("A1 最初は、写真の欄と結果の欄が出ていない", await ev(`document.getElementById("picker").hidden && document.getElementById("results").hidden`));
 
+  check("A19 ボタンは撮影で、内側カメラを直接開く指定になっている", await ev(`["fileR","fileL"].every((i) => { const e = document.getElementById(i); return e.getAttribute("capture") === "user" && /撮影する/.test(e.parentElement.textContent); })`));
+
   // 3024×4032 の写真。目の両端は、8度傾けて 600 画素離す(赤い点)。真ん中に、半径 100 の黒い丸(黒目)
   const T = (8 * Math.PI) / 180, mid = { x: 1400, y: 1800 }, L = 600;
   const P = { x: mid.x - 300 * Math.cos(T), y: mid.y - 300 * Math.sin(T) }, Q = { x: mid.x + 300 * Math.cos(T), y: mid.y + 300 * Math.sin(T) };
