@@ -10,6 +10,8 @@ const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const EDGE = process.env.EDGE_PATH || "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css" };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// 引数なし: 基本の組だけ(撮る、重ねる、保存)。直した所の組を足す: 近く / 映像 / 本物。all: 全部
+const want = process.argv.slice(2), on = (group) => want.includes("all") || want.includes(group);
 let ng = 0;
 const check = (name, cond, detail = "") => { console.log((cond ? "OK " : "NG ") + name + (cond ? "" : "  <- " + detail)); if (!cond) ng++; };
 
@@ -52,7 +54,8 @@ try {
       const k = document.createElement("canvas"); k.width = 1440; k.height = 1920; const g = k.getContext("2d");
       const draw = () => { const z = window.__scene.zoom || 1; g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = "rgb(200,160,135)"; g.fillRect(0, 0, 1440, 1920); g.setTransform(z, 0, 0, z, 940 * (1 - z), 800 * (1 - z));
         for (const [dx, dy, r, c] of [[-95, 35, 16, "#5a3b30"], [70, 55, 11, "#7a5040"], [-40, -75, 9, "#402820"], [105, -30, 14, "#8a6050"], [20, 80, 8, "#503028"]]) for (const x of [500, 940]) { g.fillStyle = c; g.beginPath(); g.arc(x + dx, 800 + dy, r, 0, 7); g.fill(); }
-        for (const [x, color] of [[500, "#0000ff"], [940, "#ff0000"]]) { g.fillStyle = color; g.beginPath(); g.arc(x, 800, 40, 0, 7); g.fill(); g.fillStyle = "#000"; for (let i = -100; i <= 100; i += 8) g.fillRect(x + i, 790 - 50, 3, 14); if (window.__scene.mark) { g.fillStyle = "#00ff00"; g.fillRect(x - 12, 850, 24, 24); } } };
+        for (const [x, color] of [[500, "#0000ff"], [940, "#ff0000"]]) { g.fillStyle = color; g.beginPath(); g.arc(x, 800, 40, 0, 7); g.fill(); g.fillStyle = "#000"; for (let i = -100; i <= 100; i += 8) g.fillRect(x + i, 790 - 50, 3, 14); if (window.__scene.mark) { g.fillStyle = "#00ff00"; g.fillRect(x - 12, 850, 24, 24); } }
+        if (window.__scene.noisy) { const d = g.getImageData(740, 680, 400, 240); for (let i = 0; i < d.data.length; i += 4) { const n = (Math.random() - 0.5) * 60; d.data[i] += n; d.data[i + 1] += n; d.data[i + 2] += n; } g.putImageData(d, 740, 680); } };
       draw(); setInterval(draw, 40); const s = k.captureStream(25); window.__tracks.push(...s.getTracks()); return s; };
     if (location.search.includes("fake")) window.__FACE_FAKE__ = {
     detectForVideo(v, t) {
@@ -131,6 +134,7 @@ try {
   await click("now"); await sleep(1200);
   check("T18 「今すぐ撮る」は、条件がそろわなくても撮る", Math.abs((await st()).eyes.L - 220) <= 2 && (await st()).side === "R", JSON.stringify(await st()));
 
+  if (on("近く")) {
   // 近づける: はじめに顔の点で目を見つけた後、顔の点が出なくなり、絵(左目のまわり)が大きくなっていく
   await scene({ noface: false, open: 0.3, zoom: 1 });
   await click("retry"); await until(`window.__eye().camera`); await sleep(500);
@@ -144,7 +148,9 @@ try {
   const grown = await st(), center = await ev(`(() => { const c = document.getElementById("rawL"), d = c.getContext("2d").getImageData(c.width / 2, c.height / 2, 1, 1).data; return [d[0], d[1], d[2]]; })()`);
   check("T26 「今すぐ撮る」で、近づいて大きくなった分(約 1.5 倍)で撮れる", Math.abs(grown.eyes.L - 330) <= 35 && center[0] > 200 && center[2] < 90 && /測れていません/.test(await text("infoL")), JSON.stringify([grown.eyes, center, await text("infoL")]));
   await scene({ zoom: 1, noface: false });
+  }
 
+  if (on("映像")) {
   await open("?fake=1"); await sleep(600);
   await ev(`document.getElementById("video").pause(); true`); await sleep(3300);
   check("T31 映像が止まったら、「映像を表示」と状態を出す", await ev(`!document.getElementById("play").hidden`) && /止まっています/.test(await text("sub")) && /停止/.test(await text("camInfo")), (await text("sub")) + " / " + (await text("camInfo")));
@@ -162,7 +168,9 @@ try {
   check("T34 顔の部品を読み込んでいる間も、映像が出る", early[3] === 255 && early[0] > 150 && /読み込んでいます/.test(await text("sub")), JSON.stringify(early) + " " + (await text("sub")));
   check("T35 読み込みが終わると、顔を探し始める", await until(`/顔が見つかりません/.test(document.getElementById("sub").textContent)`, 30000), await text("sub"));
   slow = false;
+  }
 
+  if (on("近く")) {
   // 目のモデルがある時: 近づけて顔が消えても、輪郭を出して自動で撮る
   const approach = () => ev(`new Promise((done) => { let z = 1; const id = setInterval(() => { z = Math.min(1.5, z + 0.015); window.__scene.zoom = z; if (z >= 1.5) { clearInterval(id); done(); } }, 100); })`);
   await open("?fake=1&iris=1");
@@ -186,7 +194,19 @@ try {
   await until(`!!window.__eye().eyes.L`, 9000);
   check("T41 遠くで撮れた後に近づけると、大きく写った方が残る", /一番大きい目: 220 画素/.test(far) && Math.abs((await st()).eyes.L - 330) <= 35, far + " → " + JSON.stringify((await st()).eyes));
   await scene({ zoom: 1, noface: false });
+  }
 
+  // ざらついた映像: 前後のコマを重ねると、ざらつきが減る
+  await open("?fake=1");
+  await scene({ noface: false, open: 0.3, zoom: 1, noisy: true });
+  await until(`!!window.__eye().eyes.L`, 12000);
+  // 模様のない肌の所の、ばらつき(標準偏差)。1コマでは約 17
+  const spread = await ev(`(() => { const c = document.getElementById("rawL"), d = c.getContext("2d").getImageData(8, 8, 32, 22).data; const v = []; for (let i = 0; i < d.length; i += 4) v.push(d[i]); const m = v.reduce((a, b) => a + b) / v.length; return Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / v.length); })()`);
+  const used = Number(((await text("infoL")).match(/(\d+) コマを重ねて/) || [])[1]);
+  check("T42 前後のコマを重ねて、ざらつきが半分より小さくなる", used >= 6 && used <= 8 && spread < 8.5, "重ねた数 " + used + " ばらつき " + spread);
+  await scene({ noisy: false });
+
+  if (on("本物")) {
   // 本物の目のモデルが読み込めて動くか(描いた目)
   await open("?fake=1&deny=1");
   const real2 = await ev(`(async () => {
@@ -201,16 +221,19 @@ try {
     }
     return rows; })()`);
   check("T39 本物の目のモデルが動き、描いた目を開くと開き具合が大きくなる", real2[0].points === 16 && real2[1].open > real2[0].open + 0.08 && real2[1].width > 300 && real2[1].width < 700, JSON.stringify(real2));
+  }
 
   await open("?fake=1&deny=1");
   await sleep(600);
   check("T19 カメラが許可されない時は、知らせて「撮り直す」を出す", /許可されていません/.test(await text("sub")) && await ev(`!document.getElementById("retry").hidden`), await text("sub"));
 
+  if (on("本物")) {
   // 本物の顔の部品が読み込めて動くか(映像に顔はない)
   await open("");
   const real3 = await until(`/顔が見つかりません/.test(document.getElementById("sub").textContent)`, 30000);
   check("T20 本物の顔の部品が読み込めて、映像を調べる", real3, (await text("guide")) + " / " + (await text("sub")));
   check("T40 本物の目のモデルも読み込まれる", await until(`window.__eye().iris`, 30000), await text("camInfo"));
+  }
 
   const real = errors.filter((e) => !/^(INFO:|[IW]\d{4} )/.test(e));
   check("T21 画面のエラーがない", real.length === 0, real.join(" | "));
