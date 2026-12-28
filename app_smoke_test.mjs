@@ -13,10 +13,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let ng = 0;
 const check = (name, cond, detail = "") => { console.log((cond ? "OK " : "NG ") + name + (cond ? "" : "  <- " + detail)); if (!cond) ng++; };
 
+let slow = false;   // 顔の部品の読み込みが遅い回線のまね
 const server = http.createServer((req, res) => {
   const name = new URL(req.url, "http://x").pathname, file = path.join(ROOT, name === "/" ? "index.html" : name);
   if (!file.startsWith(ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); res.end(); return; }
-  res.writeHead(200, { "Content-Type": MIME[path.extname(file)] || "application/octet-stream" }); res.end(fs.readFileSync(file));
+  const reply = () => { res.writeHead(200, { "Content-Type": MIME[path.extname(file)] || "application/octet-stream" }); res.end(fs.readFileSync(file)); };
+  if (slow && name.endsWith("face_landmarker.task")) setTimeout(reply, 6000); else reply();
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const host = "127.0.0.1:" + server.address().port;
@@ -54,7 +56,7 @@ try {
       draw(); setInterval(draw, 40); const s = k.captureStream(25); window.__tracks.push(...s.getTracks()); return s; };
     if (location.search.includes("fake")) window.__FACE_FAKE__ = {
     detectForVideo(v, t) {
-      const s = window.__scene; if (s.noface) return { faceLandmarks: [] };
+      const s = window.__scene; if (s.boom) throw new Error("boom"); if (s.noface) return { faceLandmarks: [] };
       const list = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.6 })), dx = s.shake ? (Math.floor(t / 150) % 2) * 60 : 0;
       const eye = (ids, x) => ids.forEach((p, i) => { list[p] = { x: (x + dx - (s.w / 2) * Math.cos((i * Math.PI) / 8)) / 1440, y: (800 + (s.open * s.w / 2) * Math.sin((i * Math.PI) / 8)) / 1920 }; });
       eye([33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246], 500); eye([362, 382, 381, 380, 374, 373, 390, 249, 263, 466, 388, 387, 386, 385, 384, 398], 940);
@@ -137,6 +139,24 @@ try {
   const grown = await st(), center = await ev(`(() => { const c = document.getElementById("rawL"), d = c.getContext("2d").getImageData(c.width / 2, c.height / 2, 1, 1).data; return [d[0], d[1], d[2]]; })()`);
   check("T26 「今すぐ撮る」で、近づいて大きくなった分(約 1.5 倍)で撮れる", Math.abs(grown.eyes.L - 330) <= 35 && center[0] > 200 && center[2] < 90 && /測れていません/.test(await text("infoL")), JSON.stringify([grown.eyes, center, await text("infoL")]));
   await scene({ zoom: 1, noface: false });
+
+  await open("?fake=1"); await sleep(600);
+  await ev(`document.getElementById("video").pause(); true`); await sleep(3300);
+  check("T31 映像が止まったら、「映像を表示」と状態を出す", await ev(`!document.getElementById("play").hidden`) && /止まっています/.test(await text("sub")) && /停止/.test(await text("camInfo")), (await text("sub")) + " / " + (await text("camInfo")));
+  await click("play"); await sleep(1500);
+  check("T32 ボタンを押すと、映像が進み、ボタンが消える", await ev(`document.getElementById("play").hidden && !document.getElementById("video").paused`) && !/止まっています/.test(await text("sub")), await text("sub"));
+  await scene({ boom: true }); await sleep(500);
+  const boom = await text("sub");
+  await scene({ boom: false }); await sleep(800);
+  check("T33 中でエラーが出たら画面に出し、直れば続ける", boom === "エラー: boom" && (await text("sub")) !== boom, boom + " → " + (await text("sub")));
+
+  slow = true;
+  await open("");
+  await sleep(1500);
+  const early = await ev(`(() => { const c = document.getElementById("zoom"), d = c.getContext("2d").getImageData(c.width / 2, c.height / 2, 1, 1).data; return [d[0], d[1], d[2], d[3]]; })()`);
+  check("T34 顔の部品を読み込んでいる間も、映像が出る", early[3] === 255 && early[0] > 150 && /読み込んでいます/.test(await text("sub")), JSON.stringify(early) + " " + (await text("sub")));
+  check("T35 読み込みが終わると、顔を探し始める", await until(`/顔が見つかりません/.test(document.getElementById("sub").textContent)`, 30000), await text("sub"));
+  slow = false;
 
   await open("?fake=1&deny=1");
   await sleep(600);

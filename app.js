@@ -2,7 +2,7 @@
 import { FOLLOW, windowSize, search, crop, blend } from "./follow.mjs";
 import { createJudge, measure, sharpness, better, EYE, JUDGE } from "./capture.mjs";
 
-export const VERSION = "P8";
+export const VERSION = "P9";
 const $ = (id) => document.getElementById(id);
 const video = $("video"), zoom = $("zoom"), zctx = zoom.getContext("2d"), inset = $("inset"), ictx = inset.getContext("2d");
 const probe = document.createElement("canvas"), pctx = probe.getContext("2d", { willReadFrequently: true });   // くっきりさを調べる小さな板
@@ -12,6 +12,7 @@ lctx.imageSmoothingQuality = "high";   // 細かい模様(まつ毛)が、縮め
 probe.width = 240; probe.height = Math.round(240 * JUDGE.ratio);
 
 const ORDER = ["L", "R"], NAME = { L: "左目", R: "右目" }, FILE = { L: "left", R: "right" };
+const STALL_MS = 2500;       // 映像がこの時間進まなければ、「映像を表示」を出す
 const BURST_MS = 500;        // 「今すぐ撮る」で、コマを選ぶ時間
 const NEXT_WAIT_MS = 1800;   // 左目を撮った後、右目を撮り始めるまでの間
 const WHY = {
@@ -24,7 +25,7 @@ const WHY = {
   blur: "ピントが合うまで、少し止まってください",
   hold: "いいです。そのまま…",
 };
-const cam = { session: 0, side: "L", stream: null, model: null, judge: createJudge(), smooth: null, last: null, follow: null, best: null, burst: 0, at: -1, waitUntil: 0, audio: null };
+const cam = { session: 0, side: "L", stream: null, model: null, judge: createJudge(), smooth: null, last: null, follow: null, best: null, burst: 0, at: -1, movedAt: 0, waitUntil: 0, audio: null };
 const eyes = { L: null, R: null };
 const nextSide = () => ORDER.find((s) => !eyes[s]) || null;
 const say = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
@@ -60,7 +61,7 @@ const stopTracks = (stream) => stream?.getTracks().forEach((t) => t.stop());
 function closeCamera() {
   cam.session++;
   stopTracks(cam.stream); cam.stream = null; video.srcObject = null;
-  $("now").disabled = true;
+  $("now").disabled = true; $("play").hidden = true;
   $("sub").classList.remove("warn");
 }
 
@@ -78,6 +79,15 @@ async function openCamera() {
     const stream = await getStream();
     if (session !== cam.session) { stopTracks(stream); return; }
     cam.stream = stream;
+    headline(); say("sub", "");
+    // 顔を探す部品の読み込みを待たずに、映像を出す
+    cam.movedAt = performance.now();
+    const loop = () => {
+      if (session !== cam.session) return;
+      try { frameStep(); } catch (e) { console.warn(e); say("sub", "エラー: " + e.message); }
+      requestAnimationFrame(loop);
+    };
+    loop();
     if (!cam.model) cam.model = window.__FACE_FAKE__ || (await (await import("./face_setup.mjs")).createFaceLandmarker());
     if (session !== cam.session) return;
   } catch (e) {
@@ -85,21 +95,32 @@ async function openCamera() {
     if (session !== cam.session) return;
     closeCamera();
     say("guide", "カメラを使えません");
-    say("sub", e.name === "NotAllowedError" ? "カメラが許可されていません。アドレス欄の設定で許可して、「撮り直す」を押してください" : "ページを読み込み直してください");
+    say("sub", e.name === "NotAllowedError" ? "カメラが許可されていません。アドレス欄の設定で許可して、「撮り直す」を押してください" : "ページを読み込み直してください(" + e.name + ": " + e.message + ")");
     $("retry").hidden = false;
     return;
   }
   $("now").disabled = false;
-  $("camInfo").textContent = "映像: " + video.videoWidth + " × " + video.videoHeight + " 画素";
-  headline(); say("sub", "");
-  const loop = () => { if (session !== cam.session) return; frameStep(); requestAnimationFrame(loop); };
-  loop();
+}
+
+// 映像が進まない時: ボタンを出し、状態を表示する
+function stalled(now) {
+  if (now - cam.movedAt < STALL_MS) return;
+  $("play").hidden = false;
+  say("sub", "映像が止まっています。「映像を表示」を押してください");
+  say("camInfo", "映像: " + video.videoWidth + " × " + video.videoHeight + " 画素 / 状態 " + video.readyState + (video.paused ? "(停止)" : ""));
 }
 
 function frameStep() {
-  if (video.readyState < 2 || !video.videoWidth || video.currentTime === cam.at) return;
-  cam.at = video.currentTime;
-  const vw = video.videoWidth, vh = video.videoHeight, now = performance.now();
+  const now = performance.now();
+  if (video.readyState < 2 || !video.videoWidth || video.paused || video.currentTime === cam.at) return stalled(now);
+  cam.at = video.currentTime; cam.movedAt = now; $("play").hidden = true;
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!cam.model) {
+    drawZoom(null, vw, vh);
+    say("sub", "顔を探す部品を読み込んでいます…");
+    say("camInfo", "映像: " + vw + " × " + vh + " 画素");
+    return;
+  }
   const lm = cam.model.detectForVideo(video, now)?.faceLandmarks?.[0];
   let m = lm ? measure(lm, cam.side, vw, vh) : null;
   if (m) remember(m, now);
@@ -262,6 +283,12 @@ function save(side) {
 }
 
 for (const side of ORDER) $("save" + side).addEventListener("click", () => save(side));
+// タップが要る端末(省電力の時の iPhone など)向け。止まっていなければ、カメラを開き直す
+$("play").addEventListener("click", () => {
+  cam.movedAt = performance.now();
+  if (video.paused && cam.stream) video.play().catch((e) => say("sub", "エラー: " + e.message));
+  else openCamera();
+});
 $("now").addEventListener("click", () => {
   if (!cam.stream || cam.burst || performance.now() < cam.waitUntil) return;
   if (!cam.last) { say("sub", "顔が見つからない時は撮れません。顔の全体が映る所まで離してください"); return; }
