@@ -119,7 +119,7 @@ try {
   await sleep(500);
   const right = await colors();
   check("T12 次に拡大して見せるのは、右目(青)だけ", right.blue > 3000 && right.red === 0, JSON.stringify(right));
-  check("T13 右目も自動で撮れて、カメラが止まる", await until(`!!window.__eye().eyes.R && !window.__eye().camera`, 12000) && await ev(`window.__tracks.every((t) => t.readyState === "ended") && document.getElementById("camera").hidden && !document.getElementById("retry").hidden`), JSON.stringify(await st()));
+  check("T13 右目も自動で撮れて、撮り終わりの画面になる(カメラは撮り直しに備えて動いたまま)", await until(`!!window.__eye().eyes.R`, 12000) && await ev(`window.__tracks.every((t) => t.readyState === "live") && document.getElementById("camera").hidden && !document.getElementById("retry").hidden`), JSON.stringify(await st()));
   const got = await ev(`["rawL", "rawR"].map((i) => { const c = document.getElementById(i), d = c.getContext("2d").getImageData(c.width / 2, c.height / 2, 1, 1).data; return { w: c.width, h: c.height, rgb: [d[0], d[1], d[2]] }; })`);
   check("T14 撮れた画像は、左が赤、右が青。映像の画素のまま", got[0].rgb[0] > 200 && got[0].rgb[2] < 90 && got[1].rgb[2] > 200 && got[1].rgb[0] < 90 && Math.abs(got[0].w - 308) <= 3 && Math.abs(got[0].h - 176) <= 3, JSON.stringify(got));
   check("T15 スマホの幅で、横にはみ出さない", await ev(`document.documentElement.scrollWidth <= window.innerWidth`));
@@ -135,6 +135,18 @@ try {
   check("T18 「今すぐ撮る」は、条件がそろわなくても撮る", Math.abs((await st()).eyes.L - 220) <= 2 && (await st()).side === "R", JSON.stringify(await st()));
 
   if (on("近く")) {
+  // 撮り直し: カメラを開き直さない。撮り終わって時間がたつとカメラを止め、その後の撮り直しは開き直す
+  await scene({ noface: false, open: 0.3 });
+  const tracks = await ev("window.__tracks.length");
+  await ev(`window.__IDLE_MS = 1500; true`);
+  await click("retry"); await sleep(700);
+  check("T45 撮り直しは、カメラを開き直さずに、すぐ左目から(止まった表示は出ない)", (await ev("window.__tracks.length")) === tracks && (await st()).camera && (await st()).side === "L" && !/映像が止まって/.test(await text("sub")) && !(await ev(`!!document.getElementById("play")`)), JSON.stringify(await st()) + " " + (await text("sub")));
+  await until(`!!window.__eye().eyes.L && !!window.__eye().eyes.R`, 15000);
+  check("T46 撮り終わって時間がたつと、カメラを止める", await until(`!window.__eye().camera && window.__tracks.every((t) => t.readyState === "ended")`, 5000));
+  await ev(`window.__IDLE_MS = 0; true`);
+  await click("retry"); await until(`window.__eye().camera`); await sleep(500);
+  check("T47 止めた後の撮り直しは、カメラを開き直す", (await ev("window.__tracks.length")) === tracks + 1 && (await st()).side === "L");
+
   // 近づける: はじめに顔の点で目を見つけた後、顔の点が出なくなり、絵(左目のまわり)が大きくなっていく
   await scene({ noface: false, open: 0.3, zoom: 1 });
   await click("retry"); await until(`window.__eye().camera`); await sleep(500);
@@ -154,10 +166,8 @@ try {
 
   if (on("映像")) {
   await open("?fake=1"); await sleep(600);
-  await ev(`document.getElementById("video").pause(); true`); await sleep(3300);
-  check("T31 映像が止まったら、「映像を表示」と状態を出す", await ev(`!document.getElementById("play").hidden`) && /止まっています/.test(await text("sub")) && /停止/.test(await text("camInfo")), (await text("sub")) + " / " + (await text("camInfo")));
-  await click("play"); await sleep(1500);
-  check("T32 ボタンを押すと、映像が進み、ボタンが消える", await ev(`document.getElementById("play").hidden && !document.getElementById("video").paused`) && !/止まっています/.test(await text("sub")), await text("sub"));
+  await ev(`document.getElementById("video").pause(); true`); await sleep(3600);
+  check("T31 映像が止まっても、ボタンや表示を出さずに、自分で再生し直す", await ev(`!document.getElementById("video").paused && !document.getElementById("play")`) && !/映像が止まって|タップ/.test(await text("sub")), (await text("sub")) + " / " + (await text("camInfo")));
   await scene({ boom: true }); await sleep(500);
   const boom = await text("sub");
   await scene({ boom: false }); await sleep(800);
@@ -235,13 +245,12 @@ try {
   const real3 = await until(`/顔が見つかりません/.test(document.getElementById("sub").textContent)`, 30000);
   check("T20 本物の顔の部品が読み込めて、映像を調べる", real3, (await text("guide")) + " / " + (await text("sub")));
   await ev(`document.getElementById("retry").click(); true`);
-  const again = await until(`window.__eye().built === 2 && /顔が見つかりません/.test(document.getElementById("sub").textContent)`, 30000);
-  check("T43 撮り直すと、顔を探す部品を作り直して、また映像を調べる", again, JSON.stringify(await st()) + " " + (await text("sub")));
+  const again = await until(`window.__eye().built === 1 && /顔が見つかりません/.test(document.getElementById("sub").textContent)`, 30000);
+  check("T43 撮り直しても、顔を探す部品はそのまま使い、映像を調べる", again, JSON.stringify(await st()) + " " + (await text("sub")));
   check("T40 本物の目のモデルも読み込まれる", await until(`window.__eye().iris`, 30000), await text("camInfo"));
   }
 
-  // MediaPipe は終了時に利用記録を送ろうとする。ページの CSP が止める(送られないことは T22 で確かめる)ので、その表示は除く
-  const real = errors.filter((e) => !/^(INFO:|[IW]\d{4} )/.test(e) && !e.includes("odml.pa.googleapis.com"));
+  const real = errors.filter((e) => !/^(INFO:|[IW]\d{4} )/.test(e));
   check("T21 画面のエラーがない", real.length === 0, real.join(" | "));
   check("T22 外部への通信がない", [...hosts].every((h) => h === host), [...hosts].join(" "));
 } catch (e) {

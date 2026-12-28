@@ -4,7 +4,7 @@ import { createJudge, measure, sharpness, better, EYE, JUDGE } from "./capture.m
 import { createIris, calibrate, correct } from "./iris.mjs";
 import { STACK, stack } from "./stack.mjs";
 
-export const VERSION = "P17";
+export const VERSION = "P18";
 const $ = (id) => document.getElementById(id);
 const video = $("video"), zoom = $("zoom"), zctx = zoom.getContext("2d"), inset = $("inset"), ictx = inset.getContext("2d");
 const probe = document.createElement("canvas"), pctx = probe.getContext("2d", { willReadFrequently: true });   // くっきりさを調べる小さな板
@@ -21,7 +21,8 @@ lookMid.width = look.width; lookMid.height = look.height;
 lmctx.imageSmoothingQuality = "high";
 
 const ORDER = ["L", "R"], NAME = { L: "左目", R: "右目" }, FILE = { L: "left", R: "right" };
-const STALL_MS = 2500;       // 映像がこの時間進まなければ、「映像を表示」を出す
+const STALL_MS = 2500;       // 映像がこの時間進まなければ、自分で再生し直す(だめならカメラを開き直す)
+const IDLE_OFF_MS = 90000;   // 撮り終わった後、撮り直しに備えてカメラを動かしておく時間
 const ANALYZE_MAX = 640;     // 顔を調べる絵の、長い辺(保存する画像は、映像の画素のまま)
 const FACE_RETRY_MS = 500;   // 顔を見失って目を追っている間は、顔を探すのをこの間隔にする
 const TRACK_MS = 100;        // 目を追う間(近い時)は、調べるのをこの間隔にする(毎秒10回)
@@ -41,7 +42,7 @@ const WHY = {
   blur: "ピントが合っていません。少し離して止まってください",
   hold: "撮れています。ピントが合う一番近い所まで、ゆっくり近づけて止まってください",
 };
-const cam = { session: 0, side: "L", stream: null, model: null, judge: createJudge(), smooth: null, last: null, follow: null, best: null, recent: [], pool: [], ticks: [], cost: 0, built: 0, faceAt: 0, lost: false, trackAt: 0, busy: false, burst: 0, at: -1, movedAt: 0, waitUntil: 0, audio: null, iris: null, irisError: "", fix: null, fixAt: 0, raw: null };
+const cam = { session: 0, side: "L", stream: null, model: null, judge: createJudge(), smooth: null, last: null, follow: null, best: null, recent: [], pool: [], ticks: [], cost: 0, built: 0, faceAt: 0, lost: false, trackAt: 0, idle: false, offTimer: 0, stalls: 0, busy: false, burst: 0, at: -1, movedAt: 0, waitUntil: 0, audio: null, iris: null, irisError: "", fix: null, fixAt: 0, raw: null };
 const eyes = { L: null, R: null };
 const nextSide = () => ORDER.find((s) => !eyes[s]) || null;
 const say = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
@@ -77,22 +78,31 @@ const stopTracks = (stream) => stream?.getTracks().forEach((t) => t.stop());
 function closeCamera() {
   cam.session++;
   stopTracks(cam.stream); cam.stream = null; video.srcObject = null;
-  $("now").disabled = true; $("play").hidden = true;
+  $("now").disabled = true; clearTimeout(cam.offTimer); cam.idle = false;
   $("sub").classList.remove("warn");
 }
 
 function headline() { say("guide", NAME[cam.side] + "を大きく開けてください"); }
 
-// まだ撮っていない目から始める
+// まだ撮っていない目から撮り始める状態にする
+function fresh() {
+  Object.assign(cam, { side: ORDER.find((s) => !eyes[s]) || "L", smooth: null, last: null, follow: null, best: null, recent: [], busy: false, burst: 0, at: -1, waitUntil: 0, fix: null, fixAt: 0, raw: null, faceAt: 0, lost: false, trackAt: 0, idle: false });
+  cam.judge.reset();
+  $("camera").hidden = false; $("retry").hidden = true; $("barFill").style.width = "0";
+}
+// 撮り直し: カメラが動いていれば、開き直さずにそのまま使う(開き直すと、iPhone で止まることがある)
+function restart() {
+  if (!cam.stream || !cam.model || cam.stream.getVideoTracks()[0]?.readyState !== "live") { openCamera(); return; }
+  clearTimeout(cam.offTimer);
+  fresh();
+  cam.movedAt = performance.now();
+  video.play().catch(() => {});
+  headline(); say("sub", "");
+}
 async function openCamera() {
   closeCamera();
   const session = cam.session;
-  // カメラを開き直す時は、顔を探す部品も作り直す(iPhone で、開き直した後に顔が見つからなくなるのを防ぐ)
-  try { cam.model?.close?.(); } catch (e) { console.warn(e); }
-  cam.model = null;
-  Object.assign(cam, { side: ORDER.find((s) => !eyes[s]) || "L", smooth: null, last: null, follow: null, best: null, recent: [], busy: false, burst: 0, at: -1, waitUntil: 0, fix: null, fixAt: 0, raw: null, faceAt: 0, lost: false, trackAt: 0 });
-  cam.judge.reset();
-  $("camera").hidden = false; $("retry").hidden = true; $("barFill").style.width = "0";
+  fresh();
   say("guide", "カメラを準備しています"); say("sub", "カメラの許可が出たら「許可」を押してください");
   try {
     const stream = await getStream();
@@ -109,9 +119,8 @@ async function openCamera() {
       requestAnimationFrame(loop);
     };
     loop();
-    const model = window.__FACE_FAKE__ || (await (await import("./face_setup.mjs")).createFaceLandmarker());
-    if (session !== cam.session) { if (!window.__FACE_FAKE__) model.close(); return; }
-    cam.model = model; cam.built++;
+    if (!cam.model) { cam.model = window.__FACE_FAKE__ || (await (await import("./face_setup.mjs")).createFaceLandmarker()); cam.built++; }
+    if (session !== cam.session) return;
     loadIris();   // 待たない。読み込めなくても、近くで自動で撮れないだけ
   } catch (e) {
     console.warn(e);
@@ -136,18 +145,24 @@ async function irisMeasure(at, vw, vh) {
   catch (e) { console.warn(e); cam.irisError = e.message; cam.iris = null; return null; }
 }
 
-// 映像が進まない時: ボタンを出し、状態を表示する
+// 映像が進まない時は、表示やボタンを出さずに、自分で直す: 再生し直す → だめならカメラを開き直す(2回まで)
 function stalled(now) {
   if (now - cam.movedAt < STALL_MS) return;
-  $("play").hidden = false;
-  say("sub", "映像が止まっています。「映像を表示」を押してください");
-  say("camInfo", "映像: " + video.videoWidth + " × " + video.videoHeight + " 画素 / 状態 " + video.readyState + (video.paused ? "(停止)" : ""));
+  cam.movedAt = now;
+  cam.stalls++;
+  if (cam.stalls === 1) video.play().catch(() => {});
+  else if (cam.stalls <= 3) openCamera();
+  else {
+    say("sub", "映像が出ない時は、画面を一度タップしてください");
+    say("camInfo", "映像: " + video.videoWidth + " × " + video.videoHeight + " 画素 / 状態 " + video.readyState + (video.paused ? "(停止)" : ""));
+  }
 }
 
 async function frameStep(session) {
+  if (cam.idle) return;   // 撮り終わった後は、何もしない
   const now = performance.now();
   if (video.readyState < 2 || !video.videoWidth || video.paused || video.currentTime === cam.at) return stalled(now);
-  cam.at = video.currentTime; cam.movedAt = now; $("play").hidden = true;
+  cam.at = video.currentTime; cam.movedAt = now; cam.stalls = 0;
   cam.ticks.push(now);
   while (cam.ticks[0] < now - 1000) cam.ticks.shift();
   const vw = video.videoWidth, vh = video.videoHeight;
@@ -385,7 +400,8 @@ function done(side, made) {
     $("barFill").style.width = "0";
     return;
   }
-  closeCamera();
+  cam.idle = true;
+  cam.offTimer = setTimeout(() => { if (cam.idle) closeCamera(); }, Number(window.__IDLE_MS) || IDLE_OFF_MS);
   $("camera").hidden = true; $("retry").hidden = false;
   say("guide", "撮れました"); say("sub", "");
   $("eyeL").scrollIntoView({ block: "start" });
@@ -408,12 +424,8 @@ function save(side) {
 }
 
 for (const side of ORDER) $("save" + side).addEventListener("click", () => save(side));
-// タップが要る端末(省電力の時の iPhone など)向け。止まっていなければ、カメラを開き直す
-$("play").addEventListener("click", () => {
-  cam.movedAt = performance.now();
-  if (video.paused && cam.stream) video.play().catch((e) => say("sub", "エラー: " + e.message));
-  else openCamera();
-});
+// 端末がタップを求める時(省電力の iPhone など)のため、どこをタップしても再生を試す
+document.addEventListener("pointerdown", () => { if (cam.stream && video.paused) video.play().catch(() => {}); });
 $("now").addEventListener("click", () => {
   if (!cam.stream || cam.busy || cam.burst || performance.now() < cam.waitUntil) return;
   if (!cam.last) { say("sub", "顔が見つからない時は撮れません。顔の全体が映る所まで離してください"); return; }
@@ -423,7 +435,7 @@ $("now").addEventListener("click", () => {
 });
 $("retry").addEventListener("click", () => {
   for (const side of ORDER) { eyes[side] = null; $("eye" + side).hidden = true; }
-  openCamera();
+  restart();
   scrollTo(0, 0);
 });
 // 画面を離れたらカメラを止め、戻ったら続きから
