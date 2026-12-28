@@ -203,7 +203,7 @@ try {
   // 模様のない肌の所の、ばらつき(標準偏差)。1コマでは約 17
   const spread = await ev(`(() => { const c = document.getElementById("rawL"), d = c.getContext("2d").getImageData(8, 8, 32, 22).data; const v = []; for (let i = 0; i < d.length; i += 4) v.push(d[i]); const m = v.reduce((a, b) => a + b) / v.length; return Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / v.length); })()`);
   const used = Number(((await text("infoL")).match(/(\d+) コマを重ねて/) || [])[1]);
-  check("T42 前後のコマを重ねて、ざらつきが半分より小さくなる", used >= 6 && used <= 8 && spread < 8.5, "重ねた数 " + used + " ばらつき " + spread);
+  check("T42 前後の 1 コマを重ねて、ざらつきが減る(切り出し用の板は使い回す)", used === 3 && spread < 14.5 && (await st()).pool <= 5, "重ねた数 " + used + " ばらつき " + spread);
   await scene({ noisy: false });
 
   if (on("本物")) {

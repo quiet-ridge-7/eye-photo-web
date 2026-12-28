@@ -1,7 +1,7 @@
 // stack.mjs — 一番開いたコマの前後のコマを、位置を合わせて平均し、ざらつき(ノイズ)を減らす(画面を使わない)
 // before, after: 基準のコマの直前と直後に重ねる数。size: 目の大きさがこの割合より違うコマは使わない
 // open: 開き具合が基準のこの割合未満のコマは使わない(まばたき)。search: 位置を探す幅(画素)。reject: 外すコマの目安(ずれの中央値の何倍か)
-export const STACK = { before: 3, after: 4, size: 0.04, open: 0.9, search: 12, reject: 1.6 };
+export const STACK = { before: 1, after: 1, size: 0.04, open: 0.9, search: 12, reject: 1.6, floor: 900 };   // floor: 違いがこれ以下(明るさの差の 2 乗の平均)のコマは外さない
 
 export function toGray(rgba, w, h) {
   const g = new Float32Array(w * h);
@@ -38,12 +38,12 @@ export function align(ref, img, w, h, search = STACK.search) {
 export function stack(frames, w, h, ref = 0, opt = STACK) {
   const base = toGray(frames[ref], w, h);
   const shifts = frames.map((f, i) => (i === ref ? { dx: 0, dy: 0, err: 0 } : align(base, toGray(f, w, h), w, h, opt.search)));
-  const others = shifts.filter((_, i) => i !== ref).map((s) => s.err).sort((a, b) => a - b), median = others[others.length >> 1] ?? 0;
+  const others = shifts.filter((_, i) => i !== ref).map((s) => s.err).sort((a, b) => a - b), median = others[(others.length - 1) >> 1] ?? 0;
   const sum = new Float32Array(w * h * 3), count = new Float32Array(w * h);
   let used = 0;
   frames.forEach((f, i) => {
     const s = shifts[i];
-    if (i !== ref && s.err > median * opt.reject + 4) return;
+    if (i !== ref && s.err > Math.max(median * opt.reject + 4, opt.floor ?? 0)) return;
     used++;
     const x0 = Math.floor(s.dx), y0 = Math.floor(s.dy), fx = s.dx - x0, fy = s.dy - y0;
     const k = [(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy];
