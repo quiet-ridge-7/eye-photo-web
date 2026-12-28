@@ -21,3 +21,12 @@ canvas { display: block; width: 100%; height: auto; background: var(--panel); bo
 input[type="range"] { width: 100%; }
 .eye { margin-top: 16px; padding: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; }
 .cap { margin: 8px 0 4px; font-size: 13px; color: var(--sub); }
+#camera { margin: 8px 0 16px; }
+#guide { margin: 6px 0; min-height: 3.2em; font-size: 18px; font-weight: bold; text-align: center; }
+#stage { position: relative; }
+#inset { position: absolute; top: 6px; right: 6px; width: 24%; height: auto; border: 1px solid var(--line); border-radius: 6px; }
+#bar { height: 8px; margin-top: 6px; background: var(--panel); border-radius: 4px; overflow: hidden; }
+#barFill { display: block; width: 0; height: 100%; background: var(--accent); }
+/* <video> は見せずに裏で動かす(display:none は、止まる恐れがあるので使わない) */
+#video { position: fixed; left: 0; bottom: 0; width: 2px; height: 2px; opacity: 0; pointer-events: none; }
+#still { margin-top: 12px; }

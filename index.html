@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'">
   <title>目の写真</title>
   <meta name="theme-color" content="#0b1622">
   <link rel="icon" href="data:,">
@@ -13,19 +13,41 @@
 <body>
   <main>
     <h1>目の写真</h1>
-    <p class="note">その場で撮った写真から目を切り出し、大きさをそろえて、縦に引き延ばします。写真はこの端末の中だけで扱い、送信しません。</p>
+    <p class="note">目を撮って、大きさをそろえ、縦に引き延ばして表示します。映像と写真はこの端末の中だけで扱い、送信しません。</p>
     <details>
       <summary>撮り方</summary>
       <ol>
-        <li>下の「右目」か「左目」を押すと、内側カメラが開きます。フラッシュは切ります。</li>
-        <li>片目に近づけて(10〜20cm)、まつ毛がぼけない所で撮ります。</li>
-        <li>撮ったら「写真を使用」を押します。撮り直す時は「再撮影」です。</li>
+        <li>下の「右目」か「左目」を押して、カメラを許可します。</li>
+        <li>顔の全体が映る所(20cm くらい)から、ゆっくり近づけます。選んだ目が大きく映ります。</li>
+        <li>目を開けて 1 秒ほど止まると、自動で撮れます。</li>
       </ol>
     </details>
     <div class="row">
-      <label class="pick">右目を撮影する<input id="fileR" type="file" accept="image/*" capture="user"></label>
-      <label class="pick">左目を撮影する<input id="fileL" type="file" accept="image/*" capture="user"></label>
+      <button id="shootR" type="button">右目を撮影する</button>
+      <button id="shootL" type="button">左目を撮影する</button>
     </div>
+    <section id="camera" hidden>
+      <p id="guide" aria-live="polite"></p>
+      <div id="stage">
+        <canvas id="zoom" width="720" height="504" role="img" aria-label="撮る目を拡大した映像"></canvas>
+        <canvas id="inset" width="240" height="320" hidden aria-hidden="true"></canvas>
+      </div>
+      <div id="bar"><i id="barFill"></i></div>
+      <div class="row">
+        <button id="now" type="button">今すぐ撮る</button>
+        <button id="stop" type="button" class="sub">中止</button>
+      </div>
+      <p id="camInfo" class="note"></p>
+    </section>
+    <video id="video" autoplay playsinline muted></video>
+    <details id="still">
+      <summary>画素をもっと多くしたい時</summary>
+      <p class="note">iPhone 標準の撮影画面で撮ります。画素は多くなりますが、自動では撮れず、目の位置は指で指定します。</p>
+      <div class="row">
+        <label class="pick">右目を標準の画面で撮る<input id="fileR" type="file" accept="image/*" capture="user"></label>
+        <label class="pick">左目を標準の画面で撮る<input id="fileL" type="file" accept="image/*" capture="user"></label>
+      </div>
+    </details>
     <p id="status" aria-live="polite"></p>
     <section id="picker" hidden>
       <p id="step" aria-live="polite"></p>
