@@ -5,6 +5,7 @@ export const JUDGE = {      // ★ すべて仮の値(実機で調整する)
   minWidth: 0.12,           // 目の横幅が、映像の短い辺のこの割合以上(顔からおよそ 20cm より近い)
   open: 0.2,                // 目の開き(まぶたの間 ÷ 目の幅)
   move: 0.08,               // 目の幅のこの割合より動いたら、数え直す
+  grow: 0.05,               // 大きさがこの割合より変わったら(近づけている途中)、数え直す
   sharp: 0.7,               // 直前のいちばんくっきりした時の、この割合以上
   holdMs: 1000,             // 条件がそろった状態が、この時間続いたら撮る
   view: 1.6, ratio: 0.7,    // 拡大して見せる範囲(目の幅の何倍か、縦横の比)
@@ -49,8 +50,8 @@ export function createJudge(opt = JUDGE) {
       if (m.rel < opt.minWidth) return no("small");
       if (m.open < opt.open) return no("closed");
       peak = Math.max(sharp, peak * 0.995);
-      if (anchor && Math.hypot(m.center.x - anchor.x, m.center.y - anchor.y) > opt.move * m.width) { const r = no("moving"); anchor = m.center; return r; }
-      anchor ||= m.center;
+      if (anchor && (Math.hypot(m.center.x - anchor.x, m.center.y - anchor.y) > opt.move * m.width || Math.abs(m.width / anchor.width - 1) > opt.grow)) { const r = no("moving"); anchor = { ...m.center, width: m.width }; return r; }
+      anchor ||= { ...m.center, width: m.width };
       if (sharp < peak * opt.sharp) return { why: "blur", progress: since === null ? 0 : Math.min(0.99, (t - since) / opt.holdMs), keep: false, done: false };
       since ??= t;
       // 目をいちばん大きく開けた時の 95% 以上のコマの中から、いちばんくっきりしたものを残す

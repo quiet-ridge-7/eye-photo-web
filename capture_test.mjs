@@ -24,6 +24,7 @@ const j = createJudge(); const keeps = [100, 90, 120, 110].map((s, i) => j.updat
 check("C8 いちばんくっきりしたコマを取っておく", JSON.stringify(keeps) === "[true,false,true,false]", JSON.stringify(keeps));
 const k = createJudge(); const wider = [[0.24, 100], [0.32, 80], [0.31, 90], [0.25, 130]].map(([open, s], i) => k.update(i * 100, m({ open }), s).keep);
 check("C10 目を大きく開けたコマを優先する", JSON.stringify(wider) === "[true,true,true,false]", JSON.stringify(wider));
+check("C11 近づけている途中(大きさが変わる間)は、撮らない", run([...still(8), { m: m({ w: 240 }) }]).why === "moving");
 const flat = new Uint8ClampedArray(20 * 20 * 4).fill(128), sharp = flat.map((v, i) => (Math.floor(i / 4) % 2 ? 255 : 0));
 check("C9 くっきりさは、模様がある方が大きい", sharpness(sharp, 20, 20) > sharpness(flat, 20, 20));
 console.log(ng ? "\n失敗: " + ng : "\nすべて OK");

@@ -48,7 +48,8 @@ try {
       if (window.__deny || location.search.includes("deny")) throw Object.assign(new Error("deny"), { name: "NotAllowedError" });
       window.__asked = c.video;
       const k = document.createElement("canvas"); k.width = 1440; k.height = 1920; const g = k.getContext("2d");
-      const draw = () => { g.fillStyle = "rgb(200,160,135)"; g.fillRect(0, 0, 1440, 1920);
+      const draw = () => { const z = window.__scene.zoom || 1; g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = "rgb(200,160,135)"; g.fillRect(0, 0, 1440, 1920); g.setTransform(z, 0, 0, z, 940 * (1 - z), 800 * (1 - z));
+        for (const [dx, dy, r, c] of [[-95, 35, 16, "#5a3b30"], [70, 55, 11, "#7a5040"], [-40, -75, 9, "#402820"], [105, -30, 14, "#8a6050"], [20, 80, 8, "#503028"]]) for (const x of [500, 940]) { g.fillStyle = c; g.beginPath(); g.arc(x + dx, 800 + dy, r, 0, 7); g.fill(); }
         for (const [x, color] of [[500, "#0000ff"], [940, "#ff0000"]]) { g.fillStyle = color; g.beginPath(); g.arc(x, 800, 40, 0, 7); g.fill(); g.fillStyle = "#000"; for (let i = -100; i <= 100; i += 8) g.fillRect(x + i, 790 - 50, 3, 14); } };
       draw(); setInterval(draw, 40); const s = k.captureStream(25); window.__tracks.push(...s.getTracks()); return s; };
     if (location.search.includes("fake")) window.__FACE_FAKE__ = { detect(image) {
@@ -148,6 +149,18 @@ try {
   await click("now"); await sleep(300);
   check("T18 「今すぐ撮る」は、条件がそろわなくても撮る", Math.abs((await st()).eyes.L - 220) <= 2 && (await st()).side === "R", JSON.stringify(await st()));
 
+  // 近づける: はじめに顔の点で目を見つけた後、顔の点が出なくなり、絵(左目のまわり)が大きくなっていく
+  await scene({ noface: false, open: 0.3, zoom: 1 });
+  await click("retry"); await until(`window.__eye().camera`); await sleep(500);
+  await scene({ noface: true });
+  await ev(`new Promise((done) => { let z = 1; const id = setInterval(() => { z = Math.min(1.5, z + 0.015); window.__scene.zoom = z; if (z >= 1.5) { clearInterval(id); done(); } }, 100); })`);
+  const following = await text("sub");
+  const tracked = await until(`!!window.__eye().eyes.L`, 9000);
+  const grown = await st(), center = await ev(`(() => { const c = document.getElementById("rawL"), d = c.getContext("2d").getImageData(c.width / 2, c.height / 2, 1, 1).data; return [d[0], d[1], d[2]]; })()`);
+  check("T24 顔が見つからなくなっても目を追い、近づいて大きくなった分(約 1.5 倍)で撮れる", tracked && Math.abs(grown.eyes.L - 330) <= 35 && center[0] > 200 && center[2] < 90, JSON.stringify([grown.eyes, center, following, await text("sub")]));
+  check("T25 追っている間は「目を追っています」と出る", /目を追っています/.test(following), following);
+  check("T26 何コマかを重ねて撮る", /[2-9]|1[0-6]/.test(((await text("infoL")).match(/(\d+) コマを重ねて/) || [])[1] || ""), await text("infoL"));
+  await scene({ zoom: 1, noface: false });
   await click("toStill"); await sleep(300);
   check("T23 「高画質で撮るに戻る」で、カメラが止まる", !(await st()).camera && (await st()).mode === "still" && await ev(`window.__tracks.every((t) => t.readyState === "ended")`));
   await open("?fake=1&deny=1");
