@@ -4,7 +4,7 @@ import { createJudge, measure, sharpness, better, EYE, JUDGE } from "./capture.m
 import { createIris, calibrate, correct } from "./iris.mjs";
 import { STACK, stack } from "./stack.mjs";
 
-export const VERSION = "P15";
+export const VERSION = "P16";
 const $ = (id) => document.getElementById(id);
 const video = $("video"), zoom = $("zoom"), zctx = zoom.getContext("2d"), inset = $("inset"), ictx = inset.getContext("2d");
 const probe = document.createElement("canvas"), pctx = probe.getContext("2d", { willReadFrequently: true });   // くっきりさを調べる小さな板
@@ -22,7 +22,9 @@ lmctx.imageSmoothingQuality = "high";
 
 const ORDER = ["L", "R"], NAME = { L: "左目", R: "右目" }, FILE = { L: "left", R: "right" };
 const STALL_MS = 2500;       // 映像がこの時間進まなければ、「映像を表示」を出す
-const ANALYZE_MAX = 960;     // 顔を調べる絵の、長い辺(保存する画像は、映像の画素のまま)
+const ANALYZE_MAX = 640;     // 顔を調べる絵の、長い辺(保存する画像は、映像の画素のまま)
+const FACE_RETRY_MS = 500;   // 顔を見失って目を追っている間は、顔を探すのをこの間隔にする
+const TRACK_MS = 100;        // 目を追う間(近い時)は、調べるのをこの間隔にする(毎秒10回)
 const TEMPLATE_MS = 150;     // 追うための見本を作り直す間隔
 const CALIB_MS = 1000;       // 顔が映っている間に、目のモデルと比べる間隔
 const CALIB_OPEN = 0.2;      // この開き具合以上の時だけ比べる(閉じた目で比べると、ずれる)
@@ -39,7 +41,7 @@ const WHY = {
   blur: "ピントが合っていません。少し離して止まってください",
   hold: "撮れています。ピントが合う一番近い所まで、ゆっくり近づけて止まってください",
 };
-const cam = { session: 0, side: "L", stream: null, model: null, judge: createJudge(), smooth: null, last: null, follow: null, best: null, recent: [], pool: [], ticks: [], cost: 0, built: 0, busy: false, burst: 0, at: -1, movedAt: 0, waitUntil: 0, audio: null, iris: null, irisError: "", fix: null, fixAt: 0, raw: null };
+const cam = { session: 0, side: "L", stream: null, model: null, judge: createJudge(), smooth: null, last: null, follow: null, best: null, recent: [], pool: [], ticks: [], cost: 0, built: 0, faceAt: 0, lost: false, trackAt: 0, busy: false, burst: 0, at: -1, movedAt: 0, waitUntil: 0, audio: null, iris: null, irisError: "", fix: null, fixAt: 0, raw: null };
 const eyes = { L: null, R: null };
 const nextSide = () => ORDER.find((s) => !eyes[s]) || null;
 const say = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
@@ -88,7 +90,7 @@ async function openCamera() {
   // カメラを開き直す時は、顔を探す部品も作り直す(iPhone で、開き直した後に顔が見つからなくなるのを防ぐ)
   try { cam.model?.close?.(); } catch (e) { console.warn(e); }
   cam.model = null;
-  Object.assign(cam, { side: ORDER.find((s) => !eyes[s]) || "L", smooth: null, last: null, follow: null, best: null, recent: [], busy: false, burst: 0, at: -1, waitUntil: 0, fix: null, fixAt: 0, raw: null });
+  Object.assign(cam, { side: ORDER.find((s) => !eyes[s]) || "L", smooth: null, last: null, follow: null, best: null, recent: [], busy: false, burst: 0, at: -1, waitUntil: 0, fix: null, fixAt: 0, raw: null, faceAt: 0, lost: false, trackAt: 0 });
   cam.judge.reset();
   $("camera").hidden = false; $("retry").hidden = true; $("barFill").style.width = "0";
   say("guide", "カメラを準備しています"); say("sub", "カメラの許可が出たら「許可」を押してください");
@@ -155,10 +157,22 @@ async function frameStep(session) {
     say("camInfo", "映像: " + vw + " × " + vh + " 画素");
     return;
   }
+  // 顔を見失って目を追っている間は、顔を探すのは時々にする(見つからない顔を毎回探すと重い)
+  const following = cam.lost && cam.follow && now - cam.follow.seen < FOLLOW.keepMs;
+  const search_face = !following || now - cam.faceAt >= FACE_RETRY_MS;
+  if (following) {
+    if (now - cam.trackAt < TRACK_MS) { drawZoom(cam.last, vw, vh); return; }   // このコマは表示だけ
+    cam.trackAt = now;
+  }
   const shrink = Math.min(1, ANALYZE_MAX / Math.max(vw, vh)), sw = Math.round(vw * shrink), sh = Math.round(vh * shrink);
   if (small.width !== sw || small.height !== sh) { small.width = sw; small.height = sh; }
   sctx.drawImage(video, 0, 0, sw, sh);
-  const lm = cam.model.detectForVideo(small, now)?.faceLandmarks?.[0];   // 点は割合で返るので、映像の大きさに直せる
+  let lm = null;
+  if (search_face) {
+    cam.faceAt = now;
+    lm = cam.model.detectForVideo(small, now)?.faceLandmarks?.[0];   // 点は割合で返るので、映像の大きさに直せる
+    cam.lost = !lm;
+  }
   let m = lm ? measure(lm, cam.side, vw, vh) : null;
   if (m) {
     remember(m, now);

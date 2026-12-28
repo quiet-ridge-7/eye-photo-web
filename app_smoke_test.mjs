@@ -59,7 +59,7 @@ try {
       draw(); setInterval(draw, 40); const s = k.captureStream(25); window.__tracks.push(...s.getTracks()); return s; };
     if (location.search.includes("fake")) window.__FACE_FAKE__ = {
     detectForVideo(v, t) {
-      const s = window.__scene; if (s.boom) throw new Error("boom"); if (s.noface) return { faceLandmarks: [] };
+      window.__detects = (window.__detects || 0) + 1; const s = window.__scene; if (s.boom) throw new Error("boom"); if (s.noface) return { faceLandmarks: [] };
       const list = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.6 })), dx = s.shake ? (Math.floor(t / 150) % 2) * 60 : 0;
       const eye = (ids, x) => ids.forEach((p, i) => { list[p] = { x: (x + dx - (s.w / 2) * Math.cos((i * Math.PI) / 8)) / 1440, y: (800 + (s.open * s.w / 2) * Math.sin((i * Math.PI) / 8)) / 1920 }; });
       eye([33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246], 500); eye([362, 382, 381, 380, 374, 373, 390, 249, 263, 466, 388, 387, 386, 385, 384, 398], 940);
@@ -144,6 +144,8 @@ try {
   await sleep(2500);
   check("T24 追っているだけ(輪郭が取れない)の時は、自動では撮らず、案内する", (await st()).eyes.L === null && /輪郭が取れません/.test(await text("sub")), (await text("sub")) + " " + JSON.stringify(await st()));
   check("T25 追っている間は「目を追っています」と出る", /目を追っています/.test(following), following);
+  const d0 = await ev("window.__detects"); await sleep(2000); const tried = (await ev("window.__detects")) - d0;
+  check("T44 追っている間は、顔を探すのを 0.5 秒に 1 回にする", tried >= 2 && tried <= 5, "2 秒で " + tried + " 回");
   await click("now"); await sleep(1500);
   const grown = await st(), center = await ev(`(() => { const c = document.getElementById("rawL"), d = c.getContext("2d").getImageData(c.width / 2, c.height / 2, 1, 1).data; return [d[0], d[1], d[2]]; })()`);
   check("T26 「今すぐ撮る」で、近づいて大きくなった分(約 1.5 倍)で撮れる", Math.abs(grown.eyes.L - 330) <= 35 && center[0] > 200 && center[2] < 90 && /測れていません/.test(await text("infoL")), JSON.stringify([grown.eyes, center, await text("infoL")]));
