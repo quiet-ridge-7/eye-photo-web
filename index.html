@@ -13,20 +13,9 @@
 <body>
   <main>
     <h1>目の写真</h1>
-    <p class="note">左目、右目の順に撮ります。「映像で自動撮影」では、何コマかを重ねてざらつきを減らし、顔が全部映らないほど近づけても目を追います。映像と写真はこの端末の中だけで扱い、送信しません。</p>
+    <p class="note">左目、右目の順に撮ります。目を大きく開けると自動で撮ります。何コマかを重ねてざらつきを減らし、顔が全部映らないほど近づけても目を追います。映像と写真はこの端末の中だけで扱い、送信しません。</p>
     <p id="guide" aria-live="polite">左目を大きく開けてください</p>
     <p id="sub" aria-live="polite"></p>
-    <section id="still">
-      <label class="pick" id="shoot"><span id="shootText">左目を撮る</span><input id="file" type="file" accept="image/*" capture="user"></label>
-      <button id="toVideo" type="button" class="sub">映像で自動撮影に切り替える</button>
-    </section>
-    <section id="picker" hidden>
-      <canvas id="photo"></canvas>
-      <div class="row">
-        <button id="whole" type="button" class="sub">全体で指定する</button>
-        <button id="redo" type="button" class="sub">指定をやり直す</button>
-      </div>
-    </section>
     <section id="camera" hidden>
       <div id="stage">
         <canvas id="zoom" width="720" height="504" role="img" aria-label="撮る目を拡大した映像"></canvas>
@@ -34,7 +23,6 @@
       </div>
       <div id="bar"><i id="barFill"></i></div>
       <button id="now" type="button" class="sub" disabled>今すぐ撮る</button>
-      <button id="toStill" type="button" class="sub">高画質で撮るに戻る</button>
       <p id="camInfo" class="note"></p>
     </section>
     <video id="video" autoplay playsinline muted></video>
@@ -43,14 +31,12 @@
         <h2>左目</h2>
         <canvas id="rawL"></canvas>
         <p id="infoL" class="note"></p>
-        <button id="otherL" type="button" class="sub">反対の目にする</button>
         <button id="saveL" type="button">左目を保存</button>
       </div>
       <div id="eyeR" class="eye" hidden>
         <h2>右目</h2>
         <canvas id="rawR"></canvas>
         <p id="infoR" class="note"></p>
-        <button id="otherR" type="button" class="sub">反対の目にする</button>
         <button id="saveR" type="button">右目を保存</button>
       </div>
     </section>

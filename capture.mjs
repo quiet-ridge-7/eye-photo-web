@@ -1,6 +1,10 @@
 // capture.mjs — 映像から「うまく撮れる時」を判定する(画面を使わない)
 // 顔の点の番号(MediaPipe)。R: 使う人の右目、L: 使う人の左目
 export const EYES = { R: { a: 33, b: 133, upper: 159, lower: 145 }, L: { a: 362, b: 263, upper: 386, lower: 374 } };
+export const EYE = {
+  width: 1.4,    // 切り出す幅(目頭から目尻の何倍か)
+  height: 0.8,   // 切り出す高さ(同じく)
+};
 export const JUDGE = {      // ★ すべて仮の値(実機で調整する)
   minWidth: 0.12,           // 目の横幅が、映像の短い辺のこの割合以上(顔からおよそ 20cm より近い)
   open: 0.2,                // 目の開き(まぶたの間 ÷ 目の幅)
