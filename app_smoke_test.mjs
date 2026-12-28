@@ -116,7 +116,7 @@ try {
   await sleep(500);
   const right = await colors();
   check("T12 次に拡大して見せるのは、右目(青)だけ", right.blue > 3000 && right.red === 0, JSON.stringify(right));
-  check("T13 右目も自動で撮れて、カメラが止まる", await until(`!!window.__eye().eyes.R && !window.__eye().camera`, 8000) && await ev(`window.__tracks.every((t) => t.readyState === "ended") && document.getElementById("camera").hidden && !document.getElementById("retry").hidden`), JSON.stringify(await st()));
+  check("T13 右目も自動で撮れて、カメラが止まる", await until(`!!window.__eye().eyes.R && !window.__eye().camera`, 12000) && await ev(`window.__tracks.every((t) => t.readyState === "ended") && document.getElementById("camera").hidden && !document.getElementById("retry").hidden`), JSON.stringify(await st()));
   const got = await ev(`["rawL", "rawR"].map((i) => { const c = document.getElementById(i), d = c.getContext("2d").getImageData(c.width / 2, c.height / 2, 1, 1).data; return { w: c.width, h: c.height, rgb: [d[0], d[1], d[2]] }; })`);
   check("T14 撮れた画像は、左が赤、右が青。映像の画素のまま", got[0].rgb[0] > 200 && got[0].rgb[2] < 90 && got[1].rgb[2] > 200 && got[1].rgb[0] < 90 && Math.abs(got[0].w - 308) <= 3 && Math.abs(got[0].h - 176) <= 3, JSON.stringify(got));
   check("T15 スマホの幅で、横にはみ出さない", await ev(`document.documentElement.scrollWidth <= window.innerWidth`));
@@ -177,6 +177,15 @@ try {
   const got2 = await st();
   check("T38 開けると、顔が映らないまま自動で撮れて、大きく(約 1.5 倍)、開き具合も出る", near && Math.abs(got2.eyes.L - 330) <= 35 && /開き具合 0\.3[0-9]/.test(await text("infoL")), JSON.stringify(got2.eyes) + " " + (await text("infoL")) + " / " + (await text("sub")));
   await scene({ zoom: 1, noface: false, open: 0.3 });
+
+  // 遠くで撮れた後に近づけると、大きい方が残る
+  await open("?fake=1&iris=1");
+  await scene({ noface: false, open: 0.3, zoom: 1, shake: false }); await sleep(1500);
+  const far = await text("camInfo");
+  await scene({ noface: true }); await approach();
+  await until(`!!window.__eye().eyes.L`, 9000);
+  check("T41 遠くで撮れた後に近づけると、大きく写った方が残る", /一番大きい目: 220 画素/.test(far) && Math.abs((await st()).eyes.L - 330) <= 35, far + " → " + JSON.stringify((await st()).eyes));
+  await scene({ zoom: 1, noface: false });
 
   // 本物の目のモデルが読み込めて動くか(描いた目)
   await open("?fake=1&deny=1");

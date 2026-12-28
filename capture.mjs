@@ -11,10 +11,15 @@ export const EYE = {
 export const JUDGE = {      // ★ すべて仮の値(実機で調整する)
   minWidth: 0.12,           // 目の横幅が、映像の短い辺のこの割合以上(顔からおよそ 20cm より近い)
   open: 0.28,               // 目の輪郭の縦横比(縦 ÷ 横)が、これ以上なら「大きく開けている」
-  move: 0.08,               // 目の幅のこの割合より動いたら、数え直す
-  grow: 0.05,               // 大きさがこの割合より変わったら(近づけている途中)、数え直す
-  sharp: 0.7,               // 直前のいちばんくっきりした時の、この割合以上
-  holdMs: 1000,             // 条件がそろった状態が、この時間続いたら撮る
+  move: 0.08,               // 目の幅のこの割合より動いたら、止まるのを待つ
+  stillMs: 300,             // この時間止まっていたコマだけを使う
+  sharp: 0.7,               // 持っているコマ(なければ直前のいちばん)のくっきりさの、この割合以上
+  bigger: 0.04,             // この割合より大きく写ったら、大きさで持ち替える。それ未満の差は、開き具合で選ぶ
+  near: 0.22,               // 目の横幅が、映像の短い辺のこの割合以上なら「十分近い」
+  waitNearMs: 2000,         // 十分近い時: この時間、より大きく撮れなければ、決める
+  waitFarMs: 5000,          // まだ遠い時: この時間(近づけるのを待つ)
+  lostMs: 1500,             // 撮れた後、目が見えなくなってこの時間で、決める
+  awayMs: 600,              // 撮れた後、離して小さくなって(7割未満)この時間で、決める
   view: 1.6, ratio: 0.7,    // 拡大して見せる範囲(目の幅の何倍か、縦横の比)
 };
 
@@ -54,28 +59,33 @@ export function sharpness(rgba, w, h) {
 // コマ a を b より優先するか: 目が大きく開いている方。同じなら、くっきりしている方
 export const better = (a, b) => !b || (a.open ?? -1) > (b.open ?? -1) || ((a.open ?? -1) === (b.open ?? -1) && a.sharp > b.sharp);
 
-// 1コマごとに update する。why: 今の状態、progress: 0〜1、keep: このコマを取っておく、done: 撮る
+// 1コマごとに update する。keep: このコマを持ち替える、done: 持っているコマに決める、progress: 決めるまでの進み(0〜1)
+// 近づけている間、条件を満たすコマのうち、目が一番大きく写ったもの(同じくらいなら一番開いたもの)を持ち続ける
 export function createJudge(opt = JUDGE) {
-  let since = null, anchor = null, peak = 0, best = null;
-  const reset = () => { since = null; anchor = null; best = null; };
-  const no = (why) => { reset(); return { why, progress: 0, keep: false, done: false }; };
+  let anchor = null, peak = 0, best = null, top = 0, since = 0, lost = null, away = null;
+  const reset = () => { anchor = null; peak = 0; best = null; top = 0; since = 0; lost = null; away = null; };
+  const out = (why, extra = {}) => ({ why, progress: 0, keep: false, done: false, ...extra });
   return {
     reset,
     update(t, m, sharp = 0) {
-      if (!m) return no("noface");
-      if (!m.inside) return no("out");
-      if (m.rel < opt.minWidth) return no("small");
-      if (m.open === null) return no("nocontour");   // 輪郭が取れない時は、開き具合が分からないので自動では撮らない
-      if (!(m.open >= opt.open)) return no("closed");
+      if (!m) { anchor = null; lost ??= t; return out("noface", { done: !!best && t - lost >= opt.lostMs }); }
+      lost = null;
+      if (best && m.width < top * 0.7) { away ??= t; if (t - away >= opt.awayMs) return out("away", { done: true }); } else away = null;
+      if (!m.inside) return out("out");
+      if (m.rel < opt.minWidth) return out("small");
+      if (m.open === null) return out("nocontour");   // 輪郭が取れない時は、開き具合が分からないので使わない
+      if (!(m.open >= opt.open)) return out("closed");
+      if (!anchor || Math.hypot(m.center.x - anchor.x, m.center.y - anchor.y) > opt.move * m.width) { anchor = { ...m.center, at: t }; return out("moving"); }
+      if (t - anchor.at < opt.stillMs) return out("moving");
       peak = Math.max(sharp, peak * 0.995);
-      if (anchor && (Math.hypot(m.center.x - anchor.x, m.center.y - anchor.y) > opt.move * m.width || Math.abs(m.width / anchor.width - 1) > opt.grow)) { const r = no("moving"); anchor = { ...m.center, width: m.width }; return r; }
-      anchor ||= { ...m.center, width: m.width };
-      if (sharp < peak * opt.sharp) return { why: "blur", progress: since === null ? 0 : Math.min(0.99, (t - since) / opt.holdMs), keep: false, done: false };
-      since ??= t;
-      // 目をいちばん大きく開けたコマを残す
-      const frame = { open: m.open, sharp }, keep = better(frame, best), progress = Math.min(1, (t - since) / opt.holdMs);
-      if (keep) best = frame;
-      return { why: "hold", progress, keep, done: progress >= 1 };
+      const wait = () => (top >= opt.near * (m.width / m.rel) ? opt.waitNearMs : opt.waitFarMs);
+      const progress = () => Math.min(1, (t - since) / wait());
+      if (sharp < (best ? best.sharp : peak) * opt.sharp) return out("blur", best ? { progress: progress(), done: t - since >= wait() } : {});
+      const bigger = !best || m.width > top * (1 + opt.bigger);
+      const keep = bigger || (m.width >= top * (1 - opt.bigger) && better({ open: m.open, sharp }, best));
+      if (keep) best = { open: m.open, sharp };
+      if (bigger) { top = m.width; since = t; }
+      return { why: "hold", progress: progress(), keep, done: t - since >= wait() };
     },
   };
 }

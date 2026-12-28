@@ -3,7 +3,7 @@ import { FOLLOW, windowSize, search, crop, blend } from "./follow.mjs";
 import { createJudge, measure, sharpness, better, EYE, JUDGE } from "./capture.mjs";
 import { createIris, calibrate, correct } from "./iris.mjs";
 
-export const VERSION = "P10";
+export const VERSION = "P11";
 const $ = (id) => document.getElementById(id);
 const video = $("video"), zoom = $("zoom"), zctx = zoom.getContext("2d"), inset = $("inset"), ictx = inset.getContext("2d");
 const probe = document.createElement("canvas"), pctx = probe.getContext("2d", { willReadFrequently: true });   // くっきりさを調べる小さな板
@@ -22,11 +22,12 @@ const WHY = {
   noface: "顔が見つかりません。顔の全体が映る所から、ゆっくり近づけてください",
   out: "目が端にかかっています。画面の真ん中に寄せてください",
   small: "もう少し近づけてください",
+  away: "撮れました",
   closed: "目を大きく開けてください",
   nocontour: "近すぎて目の輪郭が取れません。少し離すか、「今すぐ撮る」を押してください",
   moving: "そのまま、動かさないでください",
-  blur: "ピントが合うまで、少し止まってください",
-  hold: "いいです。そのまま…",
+  blur: "ピントが合っていません。少し離して止まってください",
+  hold: "撮れています。ピントが合う一番近い所まで、ゆっくり近づけて止まってください",
 };
 const cam = { session: 0, side: "L", stream: null, model: null, judge: createJudge(), smooth: null, last: null, follow: null, best: null, burst: 0, at: -1, movedAt: 0, waitUntil: 0, audio: null, iris: null, irisError: "", fix: null, fixAt: 0, raw: null };
 const eyes = { L: null, R: null };
@@ -38,7 +39,7 @@ async function getStream() {
   const ask = (width, height) => navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: "user", width: { ideal: width }, height: { ideal: height } } });
   // まず大きい映像を頼み、真っ黒や無反応なら、少し小さくする
   try {
-    const stream = await ask(3840, 2160);
+    const stream = await ask(4032, 3024);   // できるだけ大きい映像(端末が出せる中で近いものになる)
     if (await play(stream)) return stream;
     stopTracks(stream);
   } catch (e) { if (e.name !== "OverconstrainedError") throw e; }
@@ -172,12 +173,11 @@ async function frameStep(session) {
   }
   const r = cam.judge.update(now, m, sharp);
   if (r.keep) cam.best = grab(m, sharp);
-  else if (r.why !== "hold" && r.why !== "blur") cam.best = null;
   say("sub", (m?.tracked ? "目を追っています。" : "") + WHY[r.why]);
   $("sub").classList.toggle("warn", r.why === "closed");
-  say("camInfo", "映像: " + vw + " × " + vh + " 画素" + (m ? " / 目の横幅: " + Math.round(m.width) + " 画素 / 開き具合(縦÷横): " + (m.open === null ? "測れません" : m.open.toFixed(2) + "(" + JUDGE.open + " 以上で撮ります)") : "") + (cam.irisError ? " / 目のモデル: 使えません(" + cam.irisError + ")" : cam.iris ? (cam.raw === null ? " / 目のモデル: 準備できました" : " / 目のモデル: " + cam.raw.toFixed(2)) : " / 目のモデル: 読み込み中"));
+  say("camInfo", "映像: " + vw + " × " + vh + " 画素" + (m ? " / 目の横幅: " + Math.round(m.width) + " 画素 / 開き具合(縦÷横): " + (m.open === null ? "測れません" : m.open.toFixed(2) + "(" + JUDGE.open + " 以上で撮ります)") : "") + (cam.irisError ? " / 目のモデル: 使えません(" + cam.irisError + ")" : cam.iris ? (cam.raw === null ? " / 目のモデル: 準備できました" : " / 目のモデル: " + cam.raw.toFixed(2)) : " / 目のモデル: 読み込み中") + (cam.best ? " / 撮れている一番大きい目: " + cam.best.width + " 画素" : ""));
   $("barFill").style.width = Math.round(r.progress * 100) + "%";
-  if (r.done) capture();
+  if (r.done && cam.best) capture();
 }
 
 // ---- 顔が全部映らなくなった後も、目を追う ----
@@ -211,6 +211,7 @@ async function withIris(m, vw, vh) {
   const got = correct(raw, cam.fix, f.angle), grow = got.width / f.width;
   if (!(grow > 0.7 && grow < 1.4) || Math.hypot(got.center.x - f.x, got.center.y - f.y) > 0.35 * f.width) return m;
   cam.raw = raw.open;
+  f.seen = performance.now();   // 目のモデルで確かめられている間は、追い続ける
   f.x += (got.center.x - f.x) * 0.3; f.y += (got.center.y - f.y) * 0.3; f.width *= 1 + (grow - 1) * 0.3;
   const center = { x: f.x, y: f.y }, hw = (f.width * JUDGE.view) / 2, hh = hw * JUDGE.ratio;
   return { ...m, a: got.a, b: got.b, outline: got.outline, open: got.open, center, width: f.width, rel: f.width / Math.min(vw, vh),
@@ -334,6 +335,7 @@ $("now").addEventListener("click", () => {
   if (!cam.stream || cam.burst || performance.now() < cam.waitUntil) return;
   if (!cam.last) { say("sub", "顔が見つからない時は撮れません。顔の全体が映る所まで離してください"); return; }
   cam.burst = performance.now() + BURST_MS;
+  cam.best = null;   // 押した後のコマから選ぶ
   say("sub", "撮っています…そのまま");
 });
 $("retry").addEventListener("click", () => {
