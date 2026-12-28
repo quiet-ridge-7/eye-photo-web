@@ -232,10 +232,14 @@ try {
   await open("");
   const real3 = await until(`/顔が見つかりません/.test(document.getElementById("sub").textContent)`, 30000);
   check("T20 本物の顔の部品が読み込めて、映像を調べる", real3, (await text("guide")) + " / " + (await text("sub")));
+  await ev(`document.getElementById("retry").click(); true`);
+  const again = await until(`window.__eye().built === 2 && /顔が見つかりません/.test(document.getElementById("sub").textContent)`, 30000);
+  check("T43 撮り直すと、顔を探す部品を作り直して、また映像を調べる", again, JSON.stringify(await st()) + " " + (await text("sub")));
   check("T40 本物の目のモデルも読み込まれる", await until(`window.__eye().iris`, 30000), await text("camInfo"));
   }
 
-  const real = errors.filter((e) => !/^(INFO:|[IW]\d{4} )/.test(e));
+  // MediaPipe は終了時に利用記録を送ろうとする。ページの CSP が止める(送られないことは T22 で確かめる)ので、その表示は除く
+  const real = errors.filter((e) => !/^(INFO:|[IW]\d{4} )/.test(e) && !e.includes("odml.pa.googleapis.com"));
   check("T21 画面のエラーがない", real.length === 0, real.join(" | "));
   check("T22 外部への通信がない", [...hosts].every((h) => h === host), [...hosts].join(" "));
 } catch (e) {

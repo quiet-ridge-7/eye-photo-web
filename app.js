@@ -4,7 +4,7 @@ import { createJudge, measure, sharpness, better, EYE, JUDGE } from "./capture.m
 import { createIris, calibrate, correct } from "./iris.mjs";
 import { STACK, stack } from "./stack.mjs";
 
-export const VERSION = "P14";
+export const VERSION = "P15";
 const $ = (id) => document.getElementById(id);
 const video = $("video"), zoom = $("zoom"), zctx = zoom.getContext("2d"), inset = $("inset"), ictx = inset.getContext("2d");
 const probe = document.createElement("canvas"), pctx = probe.getContext("2d", { willReadFrequently: true });   // くっきりさを調べる小さな板
@@ -39,7 +39,7 @@ const WHY = {
   blur: "ピントが合っていません。少し離して止まってください",
   hold: "撮れています。ピントが合う一番近い所まで、ゆっくり近づけて止まってください",
 };
-const cam = { session: 0, side: "L", stream: null, model: null, judge: createJudge(), smooth: null, last: null, follow: null, best: null, recent: [], pool: [], ticks: [], cost: 0, busy: false, burst: 0, at: -1, movedAt: 0, waitUntil: 0, audio: null, iris: null, irisError: "", fix: null, fixAt: 0, raw: null };
+const cam = { session: 0, side: "L", stream: null, model: null, judge: createJudge(), smooth: null, last: null, follow: null, best: null, recent: [], pool: [], ticks: [], cost: 0, built: 0, busy: false, burst: 0, at: -1, movedAt: 0, waitUntil: 0, audio: null, iris: null, irisError: "", fix: null, fixAt: 0, raw: null };
 const eyes = { L: null, R: null };
 const nextSide = () => ORDER.find((s) => !eyes[s]) || null;
 const say = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
@@ -85,6 +85,9 @@ function headline() { say("guide", NAME[cam.side] + "を大きく開けてくだ
 async function openCamera() {
   closeCamera();
   const session = cam.session;
+  // カメラを開き直す時は、顔を探す部品も作り直す(iPhone で、開き直した後に顔が見つからなくなるのを防ぐ)
+  try { cam.model?.close?.(); } catch (e) { console.warn(e); }
+  cam.model = null;
   Object.assign(cam, { side: ORDER.find((s) => !eyes[s]) || "L", smooth: null, last: null, follow: null, best: null, recent: [], busy: false, burst: 0, at: -1, waitUntil: 0, fix: null, fixAt: 0, raw: null });
   cam.judge.reset();
   $("camera").hidden = false; $("retry").hidden = true; $("barFill").style.width = "0";
@@ -104,8 +107,9 @@ async function openCamera() {
       requestAnimationFrame(loop);
     };
     loop();
-    if (!cam.model) cam.model = window.__FACE_FAKE__ || (await (await import("./face_setup.mjs")).createFaceLandmarker());
-    if (session !== cam.session) return;
+    const model = window.__FACE_FAKE__ || (await (await import("./face_setup.mjs")).createFaceLandmarker());
+    if (session !== cam.session) { if (!window.__FACE_FAKE__) model.close(); return; }
+    cam.model = model; cam.built++;
     loadIris();   // 待たない。読み込めなくても、近くで自動で撮れないだけ
   } catch (e) {
     console.warn(e);
@@ -414,5 +418,5 @@ document.addEventListener("visibilitychange", () => {
   else if (nextSide() && !$("camera").hidden) openCamera();
 });
 $("version").textContent = "版: " + VERSION;
-window.__eye = () => ({ pool: cam.pool.length, camera: !!cam.stream, side: cam.side, iris: !!cam.iris, fix: cam.fix, eyes: Object.fromEntries(Object.entries(eyes).map(([k, v]) => [k, v && v.width])) });
+window.__eye = () => ({ built: cam.built, pool: cam.pool.length, camera: !!cam.stream, side: cam.side, iris: !!cam.iris, fix: cam.fix, eyes: Object.fromEntries(Object.entries(eyes).map(([k, v]) => [k, v && v.width])) });
 openCamera();
