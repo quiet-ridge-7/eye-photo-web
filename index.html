@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'">
+  <title>目の写真</title>
+  <meta name="theme-color" content="#0b1622">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <h1>目の写真</h1>
+    <p class="note">撮った写真から目を切り出し、大きさをそろえて、縦に引き延ばします。写真はこの端末の中だけで扱い、送信しません。</p>
+    <details>
+      <summary>撮り方</summary>
+      <ol>
+        <li>「カメラ」を内側にして、フラッシュを切ります。</li>
+        <li>片目に近づけて(10〜20cm)、まつ毛がぼけない所で撮ります。</li>
+        <li>下の「右目」か「左目」を押して、その写真を選びます。</li>
+      </ol>
+    </details>
+    <div class="row">
+      <label class="pick">右目の写真を選ぶ<input id="fileR" type="file" accept="image/*"></label>
+      <label class="pick">左目の写真を選ぶ<input id="fileL" type="file" accept="image/*"></label>
+    </div>
+    <p id="status" aria-live="polite"></p>
+    <section id="picker" hidden>
+      <p id="step" aria-live="polite"></p>
+      <canvas id="photo"></canvas>
+      <div class="row">
+        <button id="whole" type="button" class="sub">全体で指定する</button>
+        <button id="redo" type="button" class="sub">やり直す</button>
+      </div>
+    </section>
+    <section id="results" hidden>
+      <label for="stretch">縦の引き延ばし <b id="stretchValue">2</b> 倍</label>
+      <input id="stretch" type="range" min="1" max="4" step="0.5" value="2">
+      <div id="eyeR" class="eye" hidden>
+        <h2>右目</h2>
+        <p class="cap">切り出したまま</p>
+        <canvas id="rawR"></canvas>
+        <p class="cap">標準の大きさで、縦に引き延ばし</p>
+        <canvas id="wideR"></canvas>
+        <p id="infoR" class="note"></p>
+        <div class="row">
+          <button id="saveRawR" type="button">切り出しを保存</button>
+          <button id="saveWideR" type="button">引き延ばしを保存</button>
+        </div>
+      </div>
+      <div id="eyeL" class="eye" hidden>
+        <h2>左目</h2>
+        <p class="cap">切り出したまま</p>
+        <canvas id="rawL"></canvas>
+        <p class="cap">標準の大きさで、縦に引き延ばし</p>
+        <canvas id="wideL"></canvas>
+        <p id="infoL" class="note"></p>
+        <div class="row">
+          <button id="saveRawL" type="button">切り出しを保存</button>
+          <button id="saveWideL" type="button">引き延ばしを保存</button>
+        </div>
+      </div>
+    </section>
+    <footer><span id="version"></span></footer>
+  </main>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
