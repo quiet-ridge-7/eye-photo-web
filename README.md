@@ -19,5 +19,5 @@
 
 ## 起動と試験
 - `run.bat`(このPCだけ。http://localhost:8804/)
-- `node eye_test.mjs`、`node capture_test.mjs`(計算)、`node app_smoke_test.mjs`(画面。作り物の映像と顔の点を使う)
+- `node capture_test.mjs`、`node stack_test.mjs`(計算)、`node app_smoke_test.mjs`(画面。作り物の映像と顔の点を使う)
 - 顔の部品(MediaPipe)のライセンスは `licenses.txt`
