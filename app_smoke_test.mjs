@@ -51,7 +51,14 @@ try {
       const draw = () => { g.fillStyle = "rgb(200,160,135)"; g.fillRect(0, 0, 1440, 1920);
         for (const [x, color] of [[500, "#0000ff"], [940, "#ff0000"]]) { g.fillStyle = color; g.beginPath(); g.arc(x, 800, 40, 0, 7); g.fill(); g.fillStyle = "#000"; for (let i = -100; i <= 100; i += 8) g.fillRect(x + i, 790 - 50, 3, 14); } };
       draw(); setInterval(draw, 40); const s = k.captureStream(25); window.__tracks.push(...s.getTracks()); return s; };
-    if (location.search.includes("fake")) window.__FACE_FAKE__ = { detectForVideo(v, t) {
+    if (location.search.includes("fake")) window.__FACE_FAKE__ = { detect(image) {
+      const s = window.__scene; window.__detected = [image.width, image.height];
+      if (s.noface) return { faceLandmarks: [] };
+      const list = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.6 }));
+      const eye = (e, x) => { const at = (px, py) => ({ x: px / 3024, y: py / 4032 }); list[e.a] = at(x - 300, 1700); list[e.b] = at(x + 300, 1700); list[e.up] = at(x, 1700 - s.open * 300); list[e.lo] = at(x, 1700 + s.open * 300); };
+      eye({ a: 33, b: 133, up: 159, lo: 145 }, 1000); eye({ a: 362, b: 263, up: 386, lo: 374 }, 2000);
+      return { faceLandmarks: [list] }; },
+    detectForVideo(v, t) {
       const s = window.__scene; if (s.noface) return { faceLandmarks: [] };
       const list = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.6 })), dx = s.shake ? (Math.floor(t / 150) % 2) * 60 : 0;
       const eye = (e, x) => { const at = (px, py) => ({ x: (px + dx) / 1440, y: py / 1920 }); list[e.a] = at(x - s.w / 2, 800); list[e.b] = at(x + s.w / 2, 800); list[e.up] = at(x, 800 - s.open * s.w / 2); list[e.lo] = at(x, 800 + s.open * s.w / 2); };
@@ -70,10 +77,43 @@ try {
   // 開く前に、顔のない場面にしておく
   await send("Page.addScriptToEvaluateOnNewDocument", { source: "if (location.search.includes('fake')) window.__scene.noface = true;" });
   await open("?fake=1");
-  check("T1 開くと、ボタンを押さずに、内側カメラが始まり、左目から撮る", await until(`window.__eye().camera`) && (await st()).side === "L" && (await ev("window.__asked.facingMode")) === "user", JSON.stringify(await st()));
+  const photoIn = () => ev(`new Promise((done) => { const c = document.createElement("canvas"); c.width = 3024; c.height = 4032; const g = c.getContext("2d");
+    g.fillStyle = "rgb(200,160,135)"; g.fillRect(0, 0, 3024, 4032);
+    for (const [x, color] of [[1000, "#0000ff"], [2000, "#ff0000"]]) { g.fillStyle = color; g.beginPath(); g.arc(x, 1700, 100, 0, 7); g.fill(); }
+    c.toBlob((b) => { const dt = new DataTransfer(); dt.items.add(new File([b], "p.jpg", { type: "image/jpeg" })); const i = document.getElementById("file"); i.files = dt.files; i.dispatchEvent(new Event("change")); setTimeout(done, 1200); }, "image/jpeg", 0.95); })`);
+  const middle = (idName) => ev(`(() => { const c = document.getElementById("${idName}"), d = c.getContext("2d").getImageData(c.width / 2, c.height / 2, 1, 1).data; return { w: c.width, rgb: [d[0], d[1], d[2]] }; })()`);
+  const isRed = (p) => p.rgb[0] > 200 && p.rgb[2] < 90, isBlue = (p) => p.rgb[2] > 200 && p.rgb[0] < 90;
+  const tap = (p) => ev(`(() => { const c = document.getElementById("photo"), r = c.getBoundingClientRect(), v = window.__eye().view; c.dispatchEvent(new MouseEvent("click", { clientX: r.left + ((${p.x} - v.x) / v.w) * r.width, clientY: r.top + ((${p.y} - v.y) / v.h) * r.height, bubbles: true })); return true; })()`);
+
+  await sleep(600);
+  check("H1 開くと高画質の形: 「左目を大きく開けてください」と「左目を撮る」。映像のカメラは始まらない", (await st()).mode === "still" && !(await st()).camera && (await ev("window.__asked === undefined")) && (await text("guide")) === "左目を大きく開けてください" && (await text("shootText")) === "左目を撮る", JSON.stringify(await st()));
+  check("H2 撮るボタンは、内側カメラの撮影画面を開く指定", await ev(`document.getElementById("file").getAttribute("capture") === "user"`));
+  await ev(`window.__scene.noface = false; true`);
+  await shot("eye_still.png");
+  await photoIn();
+  const h1 = await middle("rawL");
+  check("H3 撮った写真から左目を自動で切り出す(写真の画素のまま)", isRed(h1) && Math.abs(h1.w - 840) <= 4 && Math.abs((await st()).eyes.L - 600) <= 3, JSON.stringify([h1, await st()]));
+  check("H4 顔を探す時は縮める(切り出しは元の写真から)", JSON.stringify(await ev("window.__detected")) === "[1440,1920]", JSON.stringify(await ev("window.__detected")));
+  check("H5 次は右目: 案内とボタンが右目になる", (await text("guide")) === "右目を大きく開けてください" && (await text("shootText")) === "右目を撮る");
+  await click("otherL"); await sleep(200);
+  const swapped = await middle("rawL"); await click("otherL"); await sleep(200);
+  check("H6 「反対の目にする」で、同じ写真の反対の目に替わり、もう一度で戻る", isBlue(swapped) && isRed(await middle("rawL")), JSON.stringify(swapped));
+  await ev(`window.__scene.open = 0.05; true`); await photoIn();
+  check("H7 右目も出て、撮り終わる。閉じ気味なら知らせる", isBlue(await middle("rawR")) && /閉じ気味/.test(await text("infoR")) && (await text("guide")) === "撮れました" && await ev(`document.getElementById("still").hidden && !document.getElementById("retry").hidden`), await text("infoR"));
+  await ev(`window.__scene.open = 0.3; window.__scene.noface = true; true`);
+  await click("retry"); await sleep(200);
+  check("H8 「撮り直す」で左目から", (await st()).eyes.L === null && (await text("shootText")) === "左目を撮る");
+  await photoIn();
+  check("H9 顔が見つからない写真は、指で指定する画面になる", await ev(`!document.getElementById("picker").hidden`) && /黒目/.test(await text("sub")), await text("sub"));
+  await tap({ x: 2000, y: 1700 }); await sleep(150); await tap({ x: 1700, y: 1700 }); await tap({ x: 2300, y: 1700 }); await sleep(300);
+  check("H10 指定すると左目が出て、次は右目", isRed(await middle("rawL")) && Math.abs((await st()).eyes.L - 600) <= 8 && (await text("shootText")) === "右目を撮る", JSON.stringify(await st()));
+  await click("retry");
+  await ev(`window.__scene.noface = true; true`);
+  await click("toVideo");
+  check("T1 「映像で自動撮影に切り替える」で、内側カメラが始まり、左目から撮る", await until(`window.__eye().camera`) && (await st()).side === "L" && (await ev("window.__asked.facingMode")) === "user", JSON.stringify(await st()));
   await sleep(1500);
   check("T2 「左目を大きく開けてください」と出る", (await text("guide")) === "左目を大きく開けてください", await text("guide"));
-  check("T3 左右の撮影ボタン、ファイルの欄、引き延ばしのつまみはない", await ev(`!document.querySelector("#shootL, #shootR, input, #wideL, #stretch")`));
+  check("T3 左右を選ぶボタンと、引き延ばしのつまみはない", await ev(`!document.querySelector("#shootL, #shootR, #wideL, #stretch")`));
   check("T4 顔がない時は撮らず、案内する", /顔が見つかりません/.test(await text("sub")) && (await st()).eyes.L === null, await text("sub"));
   await click("now"); await sleep(200);
   check("T5 顔がない時は「今すぐ撮る」でも撮らない", /撮れません/.test(await text("sub")) || (await st()).eyes.L === null);
@@ -108,12 +148,19 @@ try {
   await click("now"); await sleep(300);
   check("T18 「今すぐ撮る」は、条件がそろわなくても撮る", Math.abs((await st()).eyes.L - 220) <= 2 && (await st()).side === "R", JSON.stringify(await st()));
 
+  await click("toStill"); await sleep(300);
+  check("T23 「高画質で撮るに戻る」で、カメラが止まる", !(await st()).camera && (await st()).mode === "still" && await ev(`window.__tracks.every((t) => t.readyState === "ended")`));
   await open("?fake=1&deny=1");
-  await sleep(600);
-  check("T19 カメラが許可されない時は、知らせて「撮り直す」を出す", /許可されていません/.test(await text("sub")) && await ev(`!document.getElementById("retry").hidden`), await text("sub"));
+  await click("toVideo"); await sleep(600);
+  check("T19 カメラが許可されない時は、知らせる", /許可されていません/.test(await text("sub")), await text("sub"));
 
   // 本物の顔の部品が読み込めて動くか(映像に顔はない)
   await open("");
+  await ev(`window.__scene.noface = true; true`);
+  await ev(`new Promise((done) => { const c = document.createElement("canvas"); c.width = 900; c.height = 1200; c.getContext("2d").fillRect(0, 0, 450, 600); c.toBlob((b) => { const dt = new DataTransfer(); dt.items.add(new File([b], "p.jpg", { type: "image/jpeg" })); const i = document.getElementById("file"); i.files = dt.files; i.dispatchEvent(new Event("change")); done(); }, "image/jpeg"); })`);
+  check("H11 本物の顔の部品(写真用)が動き、顔のない写真は指定の画面になる", await until(`!document.getElementById("picker").hidden`, 30000), await text("sub"));
+  await open("");
+  await click("toVideo");
   const real3 = await until(`/顔が見つかりません/.test(document.getElementById("sub").textContent)`, 30000);
   check("T20 本物の顔の部品が読み込めて、映像を調べる", real3, (await text("guide")) + " / " + (await text("sub")));
 

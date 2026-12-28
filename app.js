@@ -1,8 +1,9 @@
-// app.js — 内側カメラで、左目、右目の順に自動で撮り、目の所を切り出して表示する
-import { length, rawBox } from "./eye.mjs";
+// app.js — 左目、右目の順に撮り、目の所を切り出して表示する。
+//   初期の形は「高画質」(iPhone 標準の撮影画面で撮った写真から、目を自動で探す)。「映像で自動撮影」にも切り替えられる
+import { length, rawBox, view } from "./eye.mjs";
 import { createJudge, measure, sharpness, JUDGE } from "./capture.mjs";
 
-export const VERSION = "P4";
+export const VERSION = "P5";
 const $ = (id) => document.getElementById(id);
 const video = $("video"), zoom = $("zoom"), zctx = zoom.getContext("2d"), inset = $("inset"), ictx = inset.getContext("2d");
 const probe = document.createElement("canvas"), pctx = probe.getContext("2d", { willReadFrequently: true });   // くっきりさを調べる小さな板
@@ -22,6 +23,11 @@ const WHY = {
 };
 const cam = { session: 0, side: "L", stream: null, model: null, judge: createJudge(), smooth: null, last: null, best: null, at: -1, waitUntil: 0, audio: null };
 const eyes = { L: null, R: null };
+const STILL_HINT = "下のボタンで内側カメラが開きます。フラッシュは切り、片目に近づけて撮って「写真を使用」を押してください";
+const OPEN_MIN = JUDGE.open, DETECT_MAX = 1920;   // 写真から顔を探す時は、長い辺をここまで縮める
+let mode = "still", stillModel = null, stillSide = "L", shot = 0;
+const pick = { img: null, center: null, corners: [] };   // 指で指定する時の写真
+const nextSide = () => ORDER.find((s) => !eyes[s]) || null;
 const say = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
 
 // ---- カメラ ----
@@ -58,7 +64,7 @@ function closeCamera() {
   $("now").disabled = true;
 }
 
-function headline() { say("guide", NAME[cam.side] + "を大きく開けてください"); }
+function headline(side = cam.side) { say("guide", NAME[side] + "を大きく開けてください"); }
 
 // まだ撮っていない目から始める
 async function openCamera() {
@@ -66,7 +72,7 @@ async function openCamera() {
   const session = cam.session;
   Object.assign(cam, { side: ORDER.find((s) => !eyes[s]) || "L", smooth: null, last: null, best: null, at: -1, waitUntil: 0 });
   cam.judge.reset();
-  $("camera").hidden = false; $("retry").hidden = true; $("barFill").style.width = "0";
+  mode = "video"; $("camera").hidden = false; $("still").hidden = true; $("picker").hidden = true; $("retry").hidden = true; $("barFill").style.width = "0";
   say("guide", "カメラを準備しています"); say("sub", "カメラの許可が出たら「許可」を押してください");
   try {
     const stream = await getStream();
@@ -79,8 +85,7 @@ async function openCamera() {
     if (session !== cam.session) return;
     closeCamera();
     say("guide", "カメラを使えません");
-    say("sub", e.name === "NotAllowedError" ? "カメラが許可されていません。アドレス欄の設定で許可して、「撮り直す」を押してください" : "ページを読み込み直してください");
-    $("retry").hidden = false;
+    say("sub", e.name === "NotAllowedError" ? "カメラが許可されていません。アドレス欄の設定で許可するか、「高画質で撮るに戻る」を使ってください" : "ページを読み込み直してください");
     return;
   }
   $("now").disabled = false;
@@ -154,18 +159,30 @@ function beep() {
   o.connect(g).connect(a.destination); o.start(); o.stop(a.currentTime + 0.15);
 }
 
-// 撮ったコマ(snap)から目を切り出して表示し、次の目へ移る。両目がそろったら、カメラを止める
-function take({ a, b }) {
-  const side = cam.side, r = rawBox(a, b, snap.width, snap.height), out = $("raw" + side);
-  out.width = r.w; out.height = r.h;
-  out.getContext("2d").drawImage(snap, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
-  const d = new Date(), two = (n) => String(n).padStart(2, "0");
-  eyes[side] = { width: Math.round(length(a, b)), time: d.getFullYear() + two(d.getMonth() + 1) + two(d.getDate()) + "_" + two(d.getHours()) + two(d.getMinutes()) + two(d.getSeconds()) };
-  $("info" + side).textContent = "目の横幅: " + eyes[side].width + " 画素";
+// 画像の a〜b(目の両端)のまわりを、画素のまま切り出す
+function cut(image, W, H, a, b) {
+  const r = rawBox(a, b, W, H), c = document.createElement("canvas");
+  c.width = r.w; c.height = r.h;
+  c.getContext("2d").drawImage(image, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
+  return { canvas: c, width: Math.round(length(a, b)) };
+}
+
+function showEye(side) {
+  const eye = eyes[side], out = $("raw" + side);
+  out.width = eye.now.canvas.width; out.height = eye.now.canvas.height;
+  out.getContext("2d").drawImage(eye.now.canvas, 0, 0);
+  $("info" + side).textContent = "目の横幅: " + eye.now.width + " 画素(" + eye.from + ")" + (eye.now.open < OPEN_MIN ? " / 目が閉じ気味です。撮り直せます" : "");
+  $("other" + side).hidden = !eye.other;
   $("eye" + side).hidden = false;
-  beep();
-  const next = ORDER.find((s) => !eyes[s]);
-  if (next) {
+}
+
+// 1つの目ができた: 表示して、次の目へ
+function done(side, now, other, from) {
+  const d = new Date(), two = (n) => String(n).padStart(2, "0");
+  eyes[side] = { now, other, from, time: d.getFullYear() + two(d.getMonth() + 1) + two(d.getDate()) + "_" + two(d.getHours()) + two(d.getMinutes()) + two(d.getSeconds()) };
+  showEye(side);
+  const next = nextSide();
+  if (next && mode === "video") {
     Object.assign(cam, { side: next, smooth: null, best: null, waitUntil: performance.now() + NEXT_WAIT_MS });
     cam.judge.reset();
     say("guide", NAME[side] + "を撮りました");
@@ -173,15 +190,98 @@ function take({ a, b }) {
     $("barFill").style.width = "0";
     return;
   }
+  if (next) { waiting(); say("sub", NAME[side] + "を撮りました。次は" + NAME[next] + "です。" + STILL_HINT); scrollTo(0, 0); return; }
+  finished();
+}
+
+function finished() {
   closeCamera();
-  $("camera").hidden = true; $("retry").hidden = false;
+  $("camera").hidden = true; $("still").hidden = true; $("picker").hidden = true; $("retry").hidden = false;
+  say("guide", "撮れました"); say("sub", "");
   $("eyeL").scrollIntoView({ block: "start" });
 }
+
+// 映像で撮ったコマ(snap)から
+function take({ a, b }) {
+  const side = cam.side, made = cut(snap, snap.width, snap.height, a, b);
+  beep();
+  done(side, made, null, "映像");
+}
+
+// ---- 高画質: 標準の撮影画面で撮った写真から ----
+function waiting() {
+  const side = nextSide();
+  if (!side) return finished();
+  mode = "still"; stillSide = side;
+  closeCamera();
+  $("camera").hidden = true; $("picker").hidden = true; $("still").hidden = false; $("retry").hidden = true;
+  headline(side); say("sub", STILL_HINT);
+  $("shootText").textContent = side === "L" ? "左目を撮る" : "右目を撮る";
+}
+
+async function fromPhoto(file) {
+  const side = stillSide, mine = ++shot, url = URL.createObjectURL(file), img = new Image();
+  img.src = url;
+  try { await img.decode(); } catch { URL.revokeObjectURL(url); say("sub", "この写真は読み込めませんでした。もう一度撮ってください"); return; }
+  const W = img.naturalWidth, H = img.naturalHeight, full = document.createElement("canvas");
+  full.width = W; full.height = H;
+  full.getContext("2d").drawImage(img, 0, 0);
+  URL.revokeObjectURL(url);
+  say("sub", "目を探しています…");
+  let found = null;
+  try {
+    stillModel ||= window.__FACE_FAKE__ || (await (await import("./face_setup.mjs")).createFaceLandmarker("IMAGE"));
+    const k = Math.min(1, DETECT_MAX / Math.max(W, H)), small = document.createElement("canvas");
+    small.width = Math.round(W * k); small.height = Math.round(H * k);
+    small.getContext("2d").drawImage(full, 0, 0, small.width, small.height);
+    const lm = stillModel.detect(small)?.faceLandmarks?.[0];
+    if (lm) found = Object.fromEntries(ORDER.map((s) => [s, measure(lm, s, W, H)]));
+  } catch (e) { console.warn(e); }
+  if (mine !== shot) return;
+  const made = (s) => (found?.[s] ? { ...cut(full, W, H, found[s].a, found[s].b), open: found[s].open } : null);
+  const main = made(side);
+  if (main) { done(side, main, made(side === "L" ? "R" : "L"), "高画質 " + W + "×" + H); return; }
+  Object.assign(pick, { img: full, center: null, corners: [] });
+  $("still").hidden = true; $("picker").hidden = false;
+  say("guide", NAME[side] + "の位置を指定してください");
+  draw();
+}
+
+// ---- 顔が見つからない写真: 指で指定する(真ん中 → 両端) ----
+const photo = $("photo"), hctx = photo.getContext("2d");
+const shown = () => view(pick.center, pick.img.width, pick.img.height);
+function draw() {
+  const v = shown(), width = Math.min(1200, v.w), k = width / v.w;
+  photo.width = width; photo.height = Math.round(v.h * k);
+  hctx.drawImage(pick.img, v.x, v.y, v.w, v.h, 0, 0, photo.width, photo.height);
+  for (const p of pick.corners) {
+    const x = (p.x - v.x) * k, y = (p.y - v.y) * k, r = photo.width / 60;
+    hctx.strokeStyle = "#46d6c4"; hctx.lineWidth = photo.width / 250;
+    hctx.beginPath(); hctx.arc(x, y, r, 0, 2 * Math.PI); hctx.stroke();
+  }
+  say("sub", !pick.center && !pick.whole ? "目の真ん中(黒目)をタップしてください" : pick.corners.length ? "もう片方の端をタップしてください" : "目頭か目尻の、片方の端をタップしてください");
+  $("whole").hidden = !pick.center;
+}
+photo.addEventListener("click", (e) => {
+  if (!pick.img) return;
+  const r = photo.getBoundingClientRect(), v = shown();
+  const p = { x: v.x + ((e.clientX - r.left) / r.width) * v.w, y: v.y + ((e.clientY - r.top) / r.height) * v.h };
+  if (!pick.center && !pick.whole) { pick.center = p; draw(); return; }
+  pick.corners.push(p);
+  if (pick.corners.length < 2) { draw(); return; }
+  if (length(...pick.corners) < 10) { pick.corners = []; draw(); say("sub", "2つの点が近すぎます。もう一度指定してください"); return; }
+  const made = cut(pick.img, pick.img.width, pick.img.height, ...pick.corners), size = pick.img.width + "×" + pick.img.height;
+  Object.assign(pick, { img: null, whole: false });
+  $("picker").hidden = true;
+  done(stillSide, made, null, "高画質 " + size);
+});
+$("redo").addEventListener("click", () => { Object.assign(pick, { center: null, corners: [], whole: false }); draw(); });
+$("whole").addEventListener("click", () => { Object.assign(pick, { center: null, corners: [], whole: true }); draw(); });
 
 // 保存は、ボタンを押した時だけ。共有の画面が使える端末(iPhone など)では、そこから「写真」に保存できる
 function save(side) {
   if (!eyes[side]) return;
-  $("raw" + side).toBlob(async (blob) => {
+  eyes[side].now.canvas.toBlob(async (blob) => {
     if (!blob) return;
     const name = "eye_" + FILE[side] + "_" + eyes[side].time + ".png", file = new File([blob], name, { type: "image/png" });
     if (navigator.canShare?.({ files: [file] })) {
@@ -194,7 +294,14 @@ function save(side) {
   }, "image/png");
 }
 
-for (const side of ORDER) $("save" + side).addEventListener("click", () => save(side));
+for (const side of ORDER) {
+  $("save" + side).addEventListener("click", () => save(side));
+  // 写真の左右が反転している時などのために、同じ写真の反対の目に取り替えられる
+  $("other" + side).addEventListener("click", () => { const e = eyes[side]; if (!e?.other) return; [e.now, e.other] = [e.other, e.now]; showEye(side); });
+}
+$("file").addEventListener("change", (e) => { const file = e.target.files[0]; e.target.value = ""; if (file) fromPhoto(file); });
+$("toVideo").addEventListener("click", () => openCamera());
+$("toStill").addEventListener("click", waiting);
 $("now").addEventListener("click", () => {
   if (!cam.stream || performance.now() < cam.waitUntil) return;
   if (!cam.last) { say("sub", "顔が見つからない時は撮れません。顔の全体が映る所まで離してください"); return; }
@@ -203,14 +310,15 @@ $("now").addEventListener("click", () => {
 });
 $("retry").addEventListener("click", () => {
   for (const side of ORDER) { eyes[side] = null; $("eye" + side).hidden = true; }
-  openCamera();
+  if (mode === "video") openCamera(); else waiting();
   scrollTo(0, 0);
 });
-// 画面を離れたらカメラを止め、戻ったら続きから
+// 映像の時は、画面を離れたらカメラを止め、戻ったら続きから
 document.addEventListener("visibilitychange", () => {
+  if (mode !== "video") return;
   if (document.hidden) closeCamera();
-  else if (ORDER.some((s) => !eyes[s])) openCamera();
+  else if (nextSide() && !$("camera").hidden) openCamera();
 });
 $("version").textContent = "版: " + VERSION;
-window.__eye = () => ({ camera: !!cam.stream, side: cam.side, eyes: Object.fromEntries(Object.entries(eyes).map(([k, v]) => [k, v && v.width])) });
-openCamera();
+window.__eye = () => ({ mode, camera: !!cam.stream, side: mode === "video" ? cam.side : stillSide, view: pick.img ? shown() : null, eyes: Object.fromEntries(Object.entries(eyes).map(([k, v]) => [k, v && v.now.width])) });
+waiting();
