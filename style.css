@@ -19,6 +19,7 @@ canvas { display: block; width: 100%; height: auto; background: var(--panel); bo
 #stage { position: relative; }
 #inset { position: absolute; top: 6px; right: 6px; width: 24%; height: auto; border: 1px solid var(--line); border-radius: 6px; }
 #bar { height: 8px; margin-top: 6px; background: var(--panel); border-radius: 4px; overflow: hidden; }
+#sub.warn { font-size: 20px; font-weight: bold; color: #ffb454; }
 #barFill { display: block; width: 0; height: 100%; background: var(--accent); }
 /* <video> は見せずに裏で動かす(display:none は、止まる恐れがあるので使わない) */
 #video { position: fixed; left: 0; bottom: 0; width: 2px; height: 2px; opacity: 0; pointer-events: none; }

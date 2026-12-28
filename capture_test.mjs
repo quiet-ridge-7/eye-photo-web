@@ -1,9 +1,11 @@
 import { JUDGE, EYES, measure, createJudge, sharpness } from "./capture.mjs";
 let ng = 0;
 const check = (name, cond, detail = "") => { console.log((cond ? "OK " : "NG ") + name + (cond ? "" : "  <- " + detail)); if (!cond) ng++; };
-const lm = (cx, cy, w, open, side = "L") => {
+const lm = (cx, cy, w, open, side = "L", roll = 0) => {
   const list = Array.from({ length: 478 }, () => ({ x: 0, y: 0 })), e = EYES[side], at = (x, y) => ({ x: x / 1440, y: y / 1920 });
-  list[e.a] = at(cx - w / 2, cy); list[e.b] = at(cx + w / 2, cy); list[e.upper] = at(cx, cy - (open * w) / 2); list[e.lower] = at(cx, cy + (open * w) / 2);
+  // 輪郭は楕円(0番と8番が両端、4番が下の真ん中、12番が上の真ん中)。roll だけ傾ける
+  const turn = (x, y) => at(cx + x * Math.cos(roll) - y * Math.sin(roll), cy + x * Math.sin(roll) + y * Math.cos(roll));
+  e.outline.forEach((p, i) => (list[p] = turn((-w / 2) * Math.cos((i * Math.PI) / 8), ((open * w) / 2) * Math.sin((i * Math.PI) / 8))));
   return list;
 };
 const m = (o = {}) => measure(lm(o.cx ?? 900, o.cy ?? 800, o.w ?? 220, o.open ?? 0.3), "L", 1440, 1920);
@@ -21,10 +23,14 @@ check("C6 小さな揺れは、そのまま数える", run(Array.from({ length: 
 const blur = run([...still(5), { m: m(), sharp: 30 }]);
 check("C7 ぼけたコマでは撮らない", blur.why === "blur" && !blur.done, JSON.stringify(blur));
 const j = createJudge(); const keeps = [100, 90, 120, 110].map((s, i) => j.update(i * 100, m(), s).keep);
-check("C8 いちばんくっきりしたコマを取っておく", JSON.stringify(keeps) === "[true,false,true,false]", JSON.stringify(keeps));
-const k = createJudge(); const wider = [[0.24, 100], [0.32, 80], [0.31, 90], [0.25, 130]].map(([open, s], i) => k.update(i * 100, m({ open }), s).keep);
-check("C10 目を大きく開けたコマを優先する", JSON.stringify(wider) === "[true,true,true,false]", JSON.stringify(wider));
+check("C8 開き方が同じなら、くっきりしたコマを取っておく", JSON.stringify(keeps) === "[true,false,true,false]", JSON.stringify(keeps));
+const k = createJudge(); const wider = [[0.3, 100], [0.4, 80], [0.39, 200], [0.41, 150]].map(([open, s], i) => k.update(i * 100, m({ open }), s).keep);
+check("C10 目が一番大きく開いたコマを残す(くっきりさより開き)", JSON.stringify(wider) === "[true,true,false,true]", JSON.stringify(wider));
 check("C11 近づけている途中(大きさが変わる間)は、撮らない", run([...still(8), { m: m({ w: 240 }) }]).why === "moving");
+const tilted = measure(lm(900, 800, 220, 0.35, "L", 0.4), "L", 1440, 1920);
+check("C12 首をかしげても、縦横比は同じ", Math.abs(tilted.open - 0.35) < 0.005 && tilted.outline.length === 16, JSON.stringify(tilted.open));
+check("C13 基準(0.28)より小さいと撮らない、以上なら撮る", run(still(11, { open: 0.26 })).why === "closed" && run(still(11, { open: 0.29 })).done);
+check("C14 輪郭が取れない(追っているだけ)時は、撮らない", run(Array.from({ length: 11 }, () => ({ m: { ...m(), tracked: true, open: null } }))).why === "nocontour");
 const flat = new Uint8ClampedArray(20 * 20 * 4).fill(128), sharp = flat.map((v, i) => (Math.floor(i / 4) % 2 ? 255 : 0));
 check("C9 くっきりさは、模様がある方が大きい", sharpness(sharp, 20, 20) > sharpness(flat, 20, 20));
 console.log(ng ? "\n失敗: " + ng : "\nすべて OK");

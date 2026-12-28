@@ -50,14 +50,14 @@ try {
       const k = document.createElement("canvas"); k.width = 1440; k.height = 1920; const g = k.getContext("2d");
       const draw = () => { const z = window.__scene.zoom || 1; g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = "rgb(200,160,135)"; g.fillRect(0, 0, 1440, 1920); g.setTransform(z, 0, 0, z, 940 * (1 - z), 800 * (1 - z));
         for (const [dx, dy, r, c] of [[-95, 35, 16, "#5a3b30"], [70, 55, 11, "#7a5040"], [-40, -75, 9, "#402820"], [105, -30, 14, "#8a6050"], [20, 80, 8, "#503028"]]) for (const x of [500, 940]) { g.fillStyle = c; g.beginPath(); g.arc(x + dx, 800 + dy, r, 0, 7); g.fill(); }
-        for (const [x, color] of [[500, "#0000ff"], [940, "#ff0000"]]) { g.fillStyle = color; g.beginPath(); g.arc(x, 800, 40, 0, 7); g.fill(); g.fillStyle = "#000"; for (let i = -100; i <= 100; i += 8) g.fillRect(x + i, 790 - 50, 3, 14); } };
+        for (const [x, color] of [[500, "#0000ff"], [940, "#ff0000"]]) { g.fillStyle = color; g.beginPath(); g.arc(x, 800, 40, 0, 7); g.fill(); g.fillStyle = "#000"; for (let i = -100; i <= 100; i += 8) g.fillRect(x + i, 790 - 50, 3, 14); if (window.__scene.mark) { g.fillStyle = "#00ff00"; g.fillRect(x - 12, 850, 24, 24); } } };
       draw(); setInterval(draw, 40); const s = k.captureStream(25); window.__tracks.push(...s.getTracks()); return s; };
     if (location.search.includes("fake")) window.__FACE_FAKE__ = {
     detectForVideo(v, t) {
       const s = window.__scene; if (s.noface) return { faceLandmarks: [] };
       const list = Array.from({ length: 478 }, () => ({ x: 0.5, y: 0.6 })), dx = s.shake ? (Math.floor(t / 150) % 2) * 60 : 0;
-      const eye = (e, x) => { const at = (px, py) => ({ x: (px + dx) / 1440, y: py / 1920 }); list[e.a] = at(x - s.w / 2, 800); list[e.b] = at(x + s.w / 2, 800); list[e.up] = at(x, 800 - s.open * s.w / 2); list[e.lo] = at(x, 800 + s.open * s.w / 2); };
-      eye({ a: 33, b: 133, up: 159, lo: 145 }, 500); eye({ a: 362, b: 263, up: 386, lo: 374 }, 940);
+      const eye = (ids, x) => ids.forEach((p, i) => { list[p] = { x: (x + dx - (s.w / 2) * Math.cos((i * Math.PI) / 8)) / 1440, y: (800 + (s.open * s.w / 2) * Math.sin((i * Math.PI) / 8)) / 1920 }; });
+      eye([33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246], 500); eye([362, 382, 381, 380, 374, 373, 390, 249, 263, 466, 388, 387, 386, 385, 384, 398], 940);
       return { faceLandmarks: [list] }; } };
   ` });
   const open = async (query) => { await send("Page.navigate", { url: "http://" + host + "/" + query }); await sleep(900); };
@@ -66,6 +66,7 @@ try {
   const click = (idName) => ev(`document.getElementById("${idName}").click(); true`);
   const scene = (o) => ev(`Object.assign(window.__scene, ${JSON.stringify(o)}); true`);
   const until = async (expression, ms = 12000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await ev(expression)) return true; await sleep(100); } return false; };
+  const lines = () => ev(`(() => { const c = document.getElementById("zoom"), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let teal = 0, orange = 0; for (let i = 0; i < d.length; i += 4) { if (Math.abs(d[i] - 70) < 30 && Math.abs(d[i + 1] - 214) < 30 && Math.abs(d[i + 2] - 196) < 30) teal++; if (d[i] > 225 && Math.abs(d[i + 1] - 180) < 14 && Math.abs(d[i + 2] - 84) < 25) orange++; } return { teal, orange }; })()`);
   const colors = () => ev(`(() => { const c = document.getElementById("zoom"), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let red = 0, blue = 0; for (let i = 0; i < d.length; i += 4) { if (d[i] > 200 && d[i + 1] < 70 && d[i + 2] < 70) red++; if (d[i + 2] > 200 && d[i] < 70 && d[i + 1] < 70) blue++; } return { red, blue }; })()`);
   const shot = async (file) => { if (process.env.SHOT) fs.writeFileSync(path.join(process.env.SHOT, file), Buffer.from((await send("Page.captureScreenshot", { format: "png" })).result.data, "base64")); };
 
@@ -83,13 +84,26 @@ try {
   check("T6 目が小さい時は「近づけて」", /近づけて/.test(await text("sub")) && (await st()).eyes.L === null, await text("sub"));
   await scene({ w: 220, open: 0.05 }); await sleep(1800);
   check("T7 目を閉じている時は「もっと大きく開けて」", /大きく開けて/.test(await text("sub")) && (await st()).eyes.L === null, await text("sub"));
+  await scene({ open: 0.26 }); await sleep(1800);
+  const low = await lines();
+  check("T27 開き具合が基準に満たないと、「目を大きく開けてください」を目立つ形で出して撮らない", (await text("sub")) === "目を大きく開けてください" && await ev(`document.getElementById("sub").classList.contains("warn")`) && /0\.26/.test(await text("camInfo")) && (await st()).eyes.L === null, (await text("sub")) + " / " + (await text("camInfo")));
+  check("T28 目の輪郭を描く(足りない時は橙)", low.orange > 300 && low.teal < 100, JSON.stringify(low));
+  await ev(`scrollTo(0, 0); true`); await shot("eye_closed.png");
   await scene({ open: 0.3, shake: true }); await sleep(2200);
+  const high = await lines();
+  check("T29 足りている時の輪郭は青緑で、警告の形は消える", high.teal > 300 && high.orange < 100 && await ev(`!document.getElementById("sub").classList.contains("warn")`), JSON.stringify(high));
   check("T8 動いている時は撮らない", (await st()).eyes.L === null, await text("sub"));
   const left = await colors();
   check("T9 拡大して見せるのは、左目(赤)だけ", left.red > 3000 && left.blue === 0, JSON.stringify(left));
   await ev(`scrollTo(0, 0); true`); await shot("eye_camera.png");
-  await scene({ shake: false });
+  // 撮るまでの間に、一瞬だけ大きく開ける(その時の絵にだけ緑の印)
+  await scene({ shake: false, mark: true }); await sleep(250);
+  await scene({ open: 0.4 }); await sleep(250);
+  await scene({ open: 0.3 }); await sleep(150);
+  await scene({ mark: false });
   check("T10 条件がそろうと、左目が自動で撮れる", await until(`!!window.__eye().eyes.L`, 8000));
+  const green = await ev(`(() => { const c = document.getElementById("rawL"), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 1] > 200 && d[i] < 90 && d[i + 2] < 90) n++; return n; })()`);
+  check("T30 残るのは、目が一番大きく開いた時のコマ(平均しない)", green > 300 && /開き具合 0\.40/.test(await text("infoL")), green + " / " + (await text("infoL")));
   await sleep(300);
   check("T11 続けて右目に移る(カメラは動いたまま、すぐには撮らない)", (await st()).camera && (await st()).side === "R" && (await st()).eyes.R === null && /左目を撮りました/.test(await text("guide")) && /次は右目/.test(await text("sub")), (await text("guide")) + " / " + (await text("sub")));
   await sleep(500);
@@ -107,7 +121,7 @@ try {
   await scene({ noface: false, open: 0.05 });
   await click("retry"); await until(`window.__eye().camera`); await sleep(700);
   check("T17 「撮り直す」で、結果を消して左目から", (await st()).side === "L" && (await st()).eyes.L === null && await ev(`document.getElementById("eyeL").hidden`), JSON.stringify(await st()));
-  await click("now"); await sleep(300);
+  await click("now"); await sleep(1200);
   check("T18 「今すぐ撮る」は、条件がそろわなくても撮る", Math.abs((await st()).eyes.L - 220) <= 2 && (await st()).side === "R", JSON.stringify(await st()));
 
   // 近づける: はじめに顔の点で目を見つけた後、顔の点が出なくなり、絵(左目のまわり)が大きくなっていく
@@ -116,12 +130,14 @@ try {
   await scene({ noface: true });
   await ev(`new Promise((done) => { let z = 1; const id = setInterval(() => { z = Math.min(1.5, z + 0.015); window.__scene.zoom = z; if (z >= 1.5) { clearInterval(id); done(); } }, 100); })`);
   const following = await text("sub");
-  const tracked = await until(`!!window.__eye().eyes.L`, 9000);
-  const grown = await st(), center = await ev(`(() => { const c = document.getElementById("rawL"), d = c.getContext("2d").getImageData(c.width / 2, c.height / 2, 1, 1).data; return [d[0], d[1], d[2]]; })()`);
-  check("T24 顔が見つからなくなっても目を追い、近づいて大きくなった分(約 1.5 倍)で撮れる", tracked && Math.abs(grown.eyes.L - 330) <= 35 && center[0] > 200 && center[2] < 90, JSON.stringify([grown.eyes, center, following, await text("sub")]));
+  await sleep(2500);
+  check("T24 追っているだけ(輪郭が取れない)の時は、自動では撮らず、案内する", (await st()).eyes.L === null && /輪郭が取れません/.test(await text("sub")), (await text("sub")) + " " + JSON.stringify(await st()));
   check("T25 追っている間は「目を追っています」と出る", /目を追っています/.test(following), following);
-  check("T26 何コマかを重ねて撮る", /[2-9]|1[0-6]/.test(((await text("infoL")).match(/(\d+) コマを重ねて/) || [])[1] || ""), await text("infoL"));
+  await click("now"); await sleep(1500);
+  const grown = await st(), center = await ev(`(() => { const c = document.getElementById("rawL"), d = c.getContext("2d").getImageData(c.width / 2, c.height / 2, 1, 1).data; return [d[0], d[1], d[2]]; })()`);
+  check("T26 「今すぐ撮る」で、近づいて大きくなった分(約 1.5 倍)で撮れる", Math.abs(grown.eyes.L - 330) <= 35 && center[0] > 200 && center[2] < 90 && /測れていません/.test(await text("infoL")), JSON.stringify([grown.eyes, center, await text("infoL")]));
   await scene({ zoom: 1, noface: false });
+
   await open("?fake=1&deny=1");
   await sleep(600);
   check("T19 カメラが許可されない時は、知らせて「撮り直す」を出す", /許可されていません/.test(await text("sub")) && await ev(`!document.getElementById("retry").hidden`), await text("sub"));

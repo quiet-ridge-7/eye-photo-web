@@ -1,30 +1,30 @@
 // app.js — 内側カメラで、左目、右目の順に自動で撮り、目の所を切り出して表示する
-import { STACK, stack } from "./stack.mjs";
 import { FOLLOW, windowSize, search, crop, blend } from "./follow.mjs";
-import { createJudge, measure, sharpness, EYE, JUDGE } from "./capture.mjs";
+import { createJudge, measure, sharpness, better, EYE, JUDGE } from "./capture.mjs";
 
-export const VERSION = "P7";
+export const VERSION = "P8";
 const $ = (id) => document.getElementById(id);
 const video = $("video"), zoom = $("zoom"), zctx = zoom.getContext("2d"), inset = $("inset"), ictx = inset.getContext("2d");
 const probe = document.createElement("canvas"), pctx = probe.getContext("2d", { willReadFrequently: true });   // くっきりさを調べる小さな板
-const patch = document.createElement("canvas"), gctx = patch.getContext("2d", { willReadFrequently: true });   // 重ねるコマの切り出し
 const look = document.createElement("canvas"), lctx = look.getContext("2d", { willReadFrequently: true });   // 目を追う時の小さな板
 look.width = windowSize().w; look.height = windowSize().h;
 lctx.imageSmoothingQuality = "high";   // 細かい模様(まつ毛)が、縮めた時に別の模様に化けないように
 probe.width = 240; probe.height = Math.round(240 * JUDGE.ratio);
 
 const ORDER = ["L", "R"], NAME = { L: "左目", R: "右目" }, FILE = { L: "left", R: "right" };
+const BURST_MS = 500;        // 「今すぐ撮る」で、コマを選ぶ時間
 const NEXT_WAIT_MS = 1800;   // 左目を撮った後、右目を撮り始めるまでの間
 const WHY = {
   noface: "顔が見つかりません。顔の全体が映る所から、ゆっくり近づけてください",
   out: "目が端にかかっています。画面の真ん中に寄せてください",
   small: "もう少し近づけてください",
-  closed: "もっと大きく開けてください",
+  closed: "目を大きく開けてください",
+  nocontour: "近すぎて目の輪郭が取れません。少し離すか、「今すぐ撮る」を押してください",
   moving: "そのまま、動かさないでください",
   blur: "ピントが合うまで、少し止まってください",
   hold: "いいです。そのまま…",
 };
-const cam = { session: 0, side: "L", stream: null, model: null, judge: createJudge(), smooth: null, last: null, follow: null, frames: [], size: null, busy: false, at: -1, waitUntil: 0, audio: null };
+const cam = { session: 0, side: "L", stream: null, model: null, judge: createJudge(), smooth: null, last: null, follow: null, best: null, burst: 0, at: -1, waitUntil: 0, audio: null };
 const eyes = { L: null, R: null };
 const nextSide = () => ORDER.find((s) => !eyes[s]) || null;
 const say = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
@@ -61,6 +61,7 @@ function closeCamera() {
   cam.session++;
   stopTracks(cam.stream); cam.stream = null; video.srcObject = null;
   $("now").disabled = true;
+  $("sub").classList.remove("warn");
 }
 
 function headline() { say("guide", NAME[cam.side] + "を大きく開けてください"); }
@@ -69,7 +70,7 @@ function headline() { say("guide", NAME[cam.side] + "を大きく開けてくだ
 async function openCamera() {
   closeCamera();
   const session = cam.session;
-  Object.assign(cam, { side: ORDER.find((s) => !eyes[s]) || "L", smooth: null, last: null, follow: null, frames: [], busy: false, at: -1, waitUntil: 0 });
+  Object.assign(cam, { side: ORDER.find((s) => !eyes[s]) || "L", smooth: null, last: null, follow: null, best: null, burst: 0, at: -1, waitUntil: 0 });
   cam.judge.reset();
   $("camera").hidden = false; $("retry").hidden = true; $("barFill").style.width = "0";
   say("guide", "カメラを準備しています"); say("sub", "カメラの許可が出たら「許可」を押してください");
@@ -105,7 +106,7 @@ function frameStep() {
   else if (cam.follow && now - cam.follow.seen < FOLLOW.keepMs) m = followStep(vw, vh);   // 顔が全部映らないほど近い時は、目の模様を追う
   cam.last = m;
   drawZoom(m, vw, vh);
-  if (cam.busy || now < cam.waitUntil) return;   // 重ねている間と、次の目に移る間は、撮らない
+  if (now < cam.waitUntil) return;   // 次の目に移る間は、撮らない
   headline();
   let sharp = 0;
   if (m?.inside) {
@@ -113,13 +114,21 @@ function frameStep() {
     pctx.drawImage(video, m.center.x - w / 2, m.center.y - h / 2, w, h, 0, 0, probe.width, probe.height);
     sharp = sharpness(pctx.getImageData(0, 0, probe.width, probe.height).data, probe.width, probe.height);
   }
+  if (cam.burst) {   // 「今すぐ撮る」を押した後の、短い間で一番いいコマを選ぶ
+    if (m?.inside && better({ open: m.open, sharp }, cam.best)) cam.best = grab(m, sharp);
+    if (now < cam.burst) return;
+    cam.burst = 0;
+    if (cam.best) capture(); else say("sub", "目が端にかかっていて撮れません。画面の真ん中に寄せてください");
+    return;
+  }
   const r = cam.judge.update(now, m, sharp);
-  if (r.why === "hold") collect(m, sharp);
-  else if (r.why !== "blur") cam.frames = [];
+  if (r.keep) cam.best = grab(m, sharp);
+  else if (r.why !== "hold" && r.why !== "blur") cam.best = null;
   say("sub", (m?.tracked ? "目を追っています。" : "") + WHY[r.why]);
-  say("camInfo", "映像: " + vw + " × " + vh + " 画素" + (m ? " / 目の横幅: " + Math.round(m.width) + " 画素" : ""));
+  $("sub").classList.toggle("warn", r.why === "closed");
+  say("camInfo", "映像: " + vw + " × " + vh + " 画素" + (m ? " / 目の横幅: " + Math.round(m.width) + " 画素 / 開き具合(縦÷横): " + (m.open === null ? "測れません" : m.open.toFixed(2) + "(" + JUDGE.open + " 以上で撮ります)") : ""));
   $("barFill").style.width = Math.round(r.progress * 100) + "%";
-  if (r.done) capture(m, sharp);
+  if (r.done) capture();
 }
 
 // ---- 顔が全部映らなくなった後も、目を追う ----
@@ -132,7 +141,7 @@ function lookAt(x, y, width) {
   return g;
 }
 function remember(m, now) {
-  cam.follow = { x: m.center.x, y: m.center.y, width: m.width, angle: Math.atan2(m.b.y - m.a.y, m.b.x - m.a.x), open: m.open, seen: now, template: crop(lookAt(m.center.x, m.center.y, m.width), 0, 0) };
+  cam.follow = { x: m.center.x, y: m.center.y, width: m.width, angle: Math.atan2(m.b.y - m.a.y, m.b.x - m.a.x), seen: now, template: crop(lookAt(m.center.x, m.center.y, m.width), 0, 0) };
 }
 function followStep(vw, vh) {
   const f = cam.follow, windows = FOLLOW.scales.map((scale) => ({ scale, data: lookAt(f.x, f.y, f.width * scale) }));
@@ -143,42 +152,25 @@ function followStep(vw, vh) {
   f.template = blend(f.template, crop(windows.find((w) => w.scale === best.scale).data, best.ox, best.oy));
   const dx = (Math.cos(f.angle) * f.width) / 2, dy = (Math.sin(f.angle) * f.width) / 2, hw = (f.width * JUDGE.view) / 2, hh = hw * JUDGE.ratio;
   return { a: { x: f.x - dx, y: f.y - dy }, b: { x: f.x + dx, y: f.y + dy }, center: { x: f.x, y: f.y }, width: f.width, rel: f.width / Math.min(vw, vh),
-    open: Math.max(f.open, JUDGE.open), inside: f.x - hw >= 0 && f.x + hw <= vw && f.y - hh >= 0 && f.y + hh <= vh, tracked: true };
+    open: null, inside: f.x - hw >= 0 && f.x + hw <= vw && f.y - hh >= 0 && f.y + hh <= vh, tracked: true };
 }
 
-// ---- 撮る: 条件がそろっている間のコマを集めて、重ねる ----
-function collect(m, sharp) {
-  if (!cam.frames.length) {
-    const reach = Math.max(STACK.search, Math.round(m.width * 0.05)), pad = reach + 4;
-    cam.size = { width: m.width, reach, pad, w: Math.round(m.width * EYE.width) + pad * 2, h: Math.round(m.width * EYE.height) + pad * 2 };
-  }
-  const { w, h } = cam.size;
-  patch.width = w; patch.height = h;
-  gctx.drawImage(video, Math.round(m.center.x - w / 2), Math.round(m.center.y - h / 2), w, h, 0, 0, w, h);
-  cam.frames.push({ data: gctx.getImageData(0, 0, w, h).data, sharp, open: m.open });
-  if (cam.frames.length > STACK.max) cam.frames.splice(cam.frames.indexOf(cam.frames.reduce((a, b) => (b.sharp < a.sharp ? b : a))), 1);
+// ---- 撮る ----
+// 今のコマから、目の所を映像の画素のまま切り出す
+function grab(m, sharp) {
+  const c = document.createElement("canvas");
+  c.width = Math.round(m.width * EYE.width); c.height = Math.round(m.width * EYE.height);
+  c.getContext("2d").drawImage(video, Math.round(m.center.x - c.width / 2), Math.round(m.center.y - c.height / 2), c.width, c.height, 0, 0, c.width, c.height);
+  return { canvas: c, width: Math.round(m.width), open: m.open, sharp };
 }
 
-function capture(m, sharp) {
-  if (!cam.frames.length) collect(m, sharp);
-  const side = cam.side, session = cam.session, frames = cam.frames, size = cam.size;
-  cam.frames = []; cam.busy = true;
+// 取っておいた中で一番いいコマを、結果にする
+function capture() {
+  const made = cam.best;
+  cam.best = null; cam.burst = 0;
+  $("sub").classList.remove("warn");
   beep();
-  say("sub", "画像を重ねています…");
-  setTimeout(() => {
-    if (session !== cam.session) return;
-    // 目をいちばん大きく開けた時の 95% 以上のコマの中で、いちばんくっきりしたものを基準にする
-    const widest = Math.max(...frames.map((f) => f.open));
-    const ref = frames.reduce((best, f, i) => (f.open >= widest * 0.95 && (best < 0 || f.sharp > frames[best].sharp) ? i : best), -1);
-    const made = stack(frames.map((f) => f.data), size.w, size.h, ref, { ...STACK, search: size.reach });
-    const whole = document.createElement("canvas"), out = document.createElement("canvas"), { w, h, pad } = size;
-    whole.width = w; whole.height = h;
-    whole.getContext("2d").putImageData(new ImageData(made.rgba, w, h), 0, 0);
-    out.width = w - pad * 2; out.height = h - pad * 2;
-    out.getContext("2d").drawImage(whole, pad, pad, out.width, out.height, 0, 0, out.width, out.height);
-    cam.busy = false;
-    done(side, { canvas: out, width: Math.round(size.width), open: frames[ref].open, used: made.used });
-  }, 30);
+  done(cam.side, made);
 }
 
 // 拡大した映像は、鏡の向き(撮る画像は、カメラの向きのまま)
@@ -197,6 +189,13 @@ function drawZoom(m, vw, vh) {
   cam.smooth = s ? { x: mix(s.x, m.center.x), y: mix(s.y, m.center.y), width: mix(s.width, m.width) } : { x: m.center.x, y: m.center.y, width: m.width };
   const w = cam.smooth.width * JUDGE.view, h = w * JUDGE.ratio;
   zctx.drawImage(video, cam.smooth.x - w / 2, cam.smooth.y - h / 2, w, h, 0, 0, W, H);
+  // 目の輪郭(拡大の絵の上だけ。保存する画像には描かない)
+  if (m.outline) {
+    zctx.beginPath();
+    m.outline.forEach((p, i) => zctx[i ? "lineTo" : "moveTo"](((p.x - cam.smooth.x + w / 2) / w) * W, ((p.y - cam.smooth.y + h / 2) / h) * H));
+    zctx.closePath();
+    zctx.strokeStyle = m.open >= JUDGE.open ? "#46d6c4" : "#ffb454"; zctx.lineWidth = 3; zctx.stroke();
+  }
   // 右上の小さな全体の絵
   const height = Math.round((inset.width * vh) / vw), k = inset.width / vw;
   if (inset.height !== height) inset.height = height;
@@ -221,7 +220,8 @@ function showEye(side) {
   const eye = eyes[side], out = $("raw" + side);
   out.width = eye.canvas.width; out.height = eye.canvas.height;
   out.getContext("2d").drawImage(eye.canvas, 0, 0);
-  $("info" + side).textContent = "目の横幅: " + eye.width + " 画素(" + eye.used + " コマを重ねて)" + (eye.open < JUDGE.open ? " / 目が閉じ気味です。撮り直せます" : "");
+  const opened = eye.open === null ? "開き具合は測れていません" : "開き具合 " + eye.open.toFixed(2) + (eye.open >= JUDGE.open ? "" : "(基準より小さめです。撮り直せます)");
+  $("info" + side).textContent = "目の横幅: " + eye.width + " 画素 / " + opened;
   $("eye" + side).hidden = false;
 }
 
@@ -232,7 +232,7 @@ function done(side, made) {
   showEye(side);
   const next = nextSide();
   if (next) {
-    Object.assign(cam, { side: next, smooth: null, follow: null, frames: [], waitUntil: performance.now() + NEXT_WAIT_MS });
+    Object.assign(cam, { side: next, smooth: null, follow: null, best: null, waitUntil: performance.now() + NEXT_WAIT_MS });
     cam.judge.reset();
     say("guide", NAME[side] + "を撮りました");
     say("sub", "次は" + NAME[next] + "です。一度離して、顔の全体を映してから近づけてください");
@@ -263,9 +263,10 @@ function save(side) {
 
 for (const side of ORDER) $("save" + side).addEventListener("click", () => save(side));
 $("now").addEventListener("click", () => {
-  if (!cam.stream || cam.busy || performance.now() < cam.waitUntil) return;
+  if (!cam.stream || cam.burst || performance.now() < cam.waitUntil) return;
   if (!cam.last) { say("sub", "顔が見つからない時は撮れません。顔の全体が映る所まで離してください"); return; }
-  capture(cam.last, 1);
+  cam.burst = performance.now() + BURST_MS;
+  say("sub", "撮っています…そのまま");
 });
 $("retry").addEventListener("click", () => {
   for (const side of ORDER) { eyes[side] = null; $("eye" + side).hidden = true; }
