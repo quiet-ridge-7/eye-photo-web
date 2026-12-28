@@ -4,7 +4,7 @@ import { createJudge, measure, sharpness, better, EYE, JUDGE } from "./capture.m
 import { createIris, calibrate, correct } from "./iris.mjs";
 import { STACK, stack } from "./stack.mjs";
 
-export const VERSION = "P20";
+export const VERSION = "P21";
 const $ = (id) => document.getElementById(id);
 const video = $("video"), zoom = $("zoom"), zctx = zoom.getContext("2d"), inset = $("inset"), ictx = inset.getContext("2d");
 const probe = document.createElement("canvas"), pctx = probe.getContext("2d", { willReadFrequently: true });   // くっきりさを調べる小さな板
@@ -34,7 +34,6 @@ const lookMid = document.createElement("canvas"), lmctx = lookMid.getContext("2d
 probeMid.width = probe.width; probeMid.height = probe.height;
 lookMid.width = look.width; lookMid.height = look.height;
 lmctx.imageSmoothingQuality = "high";
-sctx.imageSmoothingQuality = "high";
 
 // 処理時間の内訳: アドレスの後ろに ?time=1 を付けた時だけ、測って表示する
 const TIMING = new URLSearchParams(location.search).has("time");
