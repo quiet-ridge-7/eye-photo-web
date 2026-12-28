@@ -224,3 +224,11 @@ Apache License, Version 2.0 の全文
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+
+----
+LiteRT.js (@litertjs/core 2.6.0) — lib/litert/
+  Copyright Google LLC. Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+  変更点: lib/litert/index.js の 1 行(@litertjs/wasm-utils の読み込みを ./wasm_utils.mjs に差し替え)。
+  wasm は litert_wasm_compat_internal の 1 組だけを同梱。wasm_utils.mjs はこのアプリで書いたもの。
+MediaPipe Iris (iris_landmark.tflite) — models/
+  Google の MediaPipe の配布場所 (storage.googleapis.com/mediapipe-assets/) から取得。MediaPipe は Apache License 2.0。

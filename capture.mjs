@@ -23,6 +23,11 @@ export function measure(lm, side, vw, vh, opt = JUDGE) {
   const e = EYES[side], P = (i) => (lm?.[i] ? { x: lm[i].x * vw, y: lm[i].y * vh } : null);
   const a = P(e.a), b = P(e.b), outline = e.outline.map(P);
   if (!a || !b || outline.some((p) => !p)) return null;
+  return fromPoints(a, b, outline, vw, vh, opt);
+}
+
+// 両端 a, b と輪郭の点(映像の画素)から、位置、大きさ、開き具合
+export function fromPoints(a, b, outline, vw, vh, opt = JUDGE) {
   const width = Math.hypot(b.x - a.x, b.y - a.y);
   if (!(width > 4)) return null;
   const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, hw = (width * opt.view) / 2, hh = hw * opt.ratio;
@@ -60,7 +65,7 @@ export function createJudge(opt = JUDGE) {
       if (!m) return no("noface");
       if (!m.inside) return no("out");
       if (m.rel < opt.minWidth) return no("small");
-      if (m.tracked) return no("nocontour");   // 輪郭が取れない時は、開き具合が分からないので自動では撮らない
+      if (m.open === null) return no("nocontour");   // 輪郭が取れない時は、開き具合が分からないので自動では撮らない
       if (!(m.open >= opt.open)) return no("closed");
       peak = Math.max(sharp, peak * 0.995);
       if (anchor && (Math.hypot(m.center.x - anchor.x, m.center.y - anchor.y) > opt.move * m.width || Math.abs(m.width / anchor.width - 1) > opt.grow)) { const r = no("moving"); anchor = { ...m.center, width: m.width }; return r; }

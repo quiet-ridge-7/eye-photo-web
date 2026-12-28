@@ -1,8 +1,9 @@
 // app.js — 内側カメラで、左目、右目の順に自動で撮り、目の所を切り出して表示する
 import { FOLLOW, windowSize, search, crop, blend } from "./follow.mjs";
 import { createJudge, measure, sharpness, better, EYE, JUDGE } from "./capture.mjs";
+import { createIris, calibrate, correct } from "./iris.mjs";
 
-export const VERSION = "P9";
+export const VERSION = "P10";
 const $ = (id) => document.getElementById(id);
 const video = $("video"), zoom = $("zoom"), zctx = zoom.getContext("2d"), inset = $("inset"), ictx = inset.getContext("2d");
 const probe = document.createElement("canvas"), pctx = probe.getContext("2d", { willReadFrequently: true });   // くっきりさを調べる小さな板
@@ -13,6 +14,8 @@ probe.width = 240; probe.height = Math.round(240 * JUDGE.ratio);
 
 const ORDER = ["L", "R"], NAME = { L: "左目", R: "右目" }, FILE = { L: "left", R: "right" };
 const STALL_MS = 2500;       // 映像がこの時間進まなければ、「映像を表示」を出す
+const CALIB_MS = 300;        // 顔が映っている間に、目のモデルと比べる間隔
+const CALIB_OPEN = 0.2;      // この開き具合以上の時だけ比べる(閉じた目で比べると、ずれる)
 const BURST_MS = 500;        // 「今すぐ撮る」で、コマを選ぶ時間
 const NEXT_WAIT_MS = 1800;   // 左目を撮った後、右目を撮り始めるまでの間
 const WHY = {
@@ -25,7 +28,7 @@ const WHY = {
   blur: "ピントが合うまで、少し止まってください",
   hold: "いいです。そのまま…",
 };
-const cam = { session: 0, side: "L", stream: null, model: null, judge: createJudge(), smooth: null, last: null, follow: null, best: null, burst: 0, at: -1, movedAt: 0, waitUntil: 0, audio: null };
+const cam = { session: 0, side: "L", stream: null, model: null, judge: createJudge(), smooth: null, last: null, follow: null, best: null, burst: 0, at: -1, movedAt: 0, waitUntil: 0, audio: null, iris: null, irisError: "", fix: null, fixAt: 0, raw: null };
 const eyes = { L: null, R: null };
 const nextSide = () => ORDER.find((s) => !eyes[s]) || null;
 const say = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
@@ -71,7 +74,7 @@ function headline() { say("guide", NAME[cam.side] + "を大きく開けてくだ
 async function openCamera() {
   closeCamera();
   const session = cam.session;
-  Object.assign(cam, { side: ORDER.find((s) => !eyes[s]) || "L", smooth: null, last: null, follow: null, best: null, burst: 0, at: -1, waitUntil: 0 });
+  Object.assign(cam, { side: ORDER.find((s) => !eyes[s]) || "L", smooth: null, last: null, follow: null, best: null, burst: 0, at: -1, waitUntil: 0, fix: null, fixAt: 0, raw: null });
   cam.judge.reset();
   $("camera").hidden = false; $("retry").hidden = true; $("barFill").style.width = "0";
   say("guide", "カメラを準備しています"); say("sub", "カメラの許可が出たら「許可」を押してください");
@@ -82,14 +85,15 @@ async function openCamera() {
     headline(); say("sub", "");
     // 顔を探す部品の読み込みを待たずに、映像を出す
     cam.movedAt = performance.now();
-    const loop = () => {
+    const loop = async () => {
       if (session !== cam.session) return;
-      try { frameStep(); } catch (e) { console.warn(e); say("sub", "エラー: " + e.message); }
+      try { await frameStep(session); } catch (e) { console.warn(e); say("sub", "エラー: " + e.message); }
       requestAnimationFrame(loop);
     };
     loop();
     if (!cam.model) cam.model = window.__FACE_FAKE__ || (await (await import("./face_setup.mjs")).createFaceLandmarker());
     if (session !== cam.session) return;
+    loadIris();   // 待たない。読み込めなくても、近くで自動で撮れないだけ
   } catch (e) {
     console.warn(e);
     if (session !== cam.session) return;
@@ -102,6 +106,17 @@ async function openCamera() {
   $("now").disabled = false;
 }
 
+// 目のモデル(近づけて顔が映らない時に、目の輪郭を出す)
+function loadIris() {
+  if (cam.iris) return;
+  const made = window.__FACE_FAKE__ ? Promise.resolve(window.__IRIS_FAKE__ || null) : createIris();
+  made.then((iris) => (cam.iris = iris)).catch((e) => { console.warn(e); cam.irisError = e.message; });
+}
+async function irisMeasure(at, vw, vh) {
+  try { return await cam.iris.run(video, at, cam.side, vw, vh); }
+  catch (e) { console.warn(e); cam.irisError = e.message; cam.iris = null; return null; }
+}
+
 // 映像が進まない時: ボタンを出し、状態を表示する
 function stalled(now) {
   if (now - cam.movedAt < STALL_MS) return;
@@ -110,7 +125,7 @@ function stalled(now) {
   say("camInfo", "映像: " + video.videoWidth + " × " + video.videoHeight + " 画素 / 状態 " + video.readyState + (video.paused ? "(停止)" : ""));
 }
 
-function frameStep() {
+async function frameStep(session) {
   const now = performance.now();
   if (video.readyState < 2 || !video.videoWidth || video.paused || video.currentTime === cam.at) return stalled(now);
   cam.at = video.currentTime; cam.movedAt = now; $("play").hidden = true;
@@ -123,8 +138,21 @@ function frameStep() {
   }
   const lm = cam.model.detectForVideo(video, now)?.faceLandmarks?.[0];
   let m = lm ? measure(lm, cam.side, vw, vh) : null;
-  if (m) remember(m, now);
-  else if (cam.follow && now - cam.follow.seen < FOLLOW.keepMs) m = followStep(vw, vh);   // 顔が全部映らないほど近い時は、目の模様を追う
+  if (m) {
+    remember(m, now);
+    if (cam.iris && m.inside && m.open >= CALIB_OPEN && now - cam.fixAt > CALIB_MS) {
+      cam.fixAt = now;
+      const angle = cam.follow.angle, raw = await irisMeasure({ x: m.center.x, y: m.center.y, width: m.width, angle }, vw, vh);
+      if (session !== cam.session) return;
+      if (raw) { cam.fix = calibrate(m, raw, angle, cam.fix); cam.raw = raw.open; }
+    }
+  } else if (cam.follow && now - cam.follow.seen < FOLLOW.keepMs) {
+    m = followStep(vw, vh);   // 顔が全部映らないほど近い時は、目の模様を追う
+    if (m && cam.iris && cam.fix) {
+      m = await withIris(m, vw, vh);
+      if (session !== cam.session) return;
+    }
+  }
   cam.last = m;
   drawZoom(m, vw, vh);
   if (now < cam.waitUntil) return;   // 次の目に移る間は、撮らない
@@ -147,7 +175,7 @@ function frameStep() {
   else if (r.why !== "hold" && r.why !== "blur") cam.best = null;
   say("sub", (m?.tracked ? "目を追っています。" : "") + WHY[r.why]);
   $("sub").classList.toggle("warn", r.why === "closed");
-  say("camInfo", "映像: " + vw + " × " + vh + " 画素" + (m ? " / 目の横幅: " + Math.round(m.width) + " 画素 / 開き具合(縦÷横): " + (m.open === null ? "測れません" : m.open.toFixed(2) + "(" + JUDGE.open + " 以上で撮ります)") : ""));
+  say("camInfo", "映像: " + vw + " × " + vh + " 画素" + (m ? " / 目の横幅: " + Math.round(m.width) + " 画素 / 開き具合(縦÷横): " + (m.open === null ? "測れません" : m.open.toFixed(2) + "(" + JUDGE.open + " 以上で撮ります)") : "") + (cam.irisError ? " / 目のモデル: 使えません(" + cam.irisError + ")" : cam.iris ? (cam.raw === null ? " / 目のモデル: 準備できました" : " / 目のモデル: " + cam.raw.toFixed(2)) : " / 目のモデル: 読み込み中"));
   $("barFill").style.width = Math.round(r.progress * 100) + "%";
   if (r.done) capture();
 }
@@ -174,6 +202,19 @@ function followStep(vw, vh) {
   const dx = (Math.cos(f.angle) * f.width) / 2, dy = (Math.sin(f.angle) * f.width) / 2, hw = (f.width * JUDGE.view) / 2, hh = hw * JUDGE.ratio;
   return { a: { x: f.x - dx, y: f.y - dy }, b: { x: f.x + dx, y: f.y + dy }, center: { x: f.x, y: f.y }, width: f.width, rel: f.width / Math.min(vw, vh),
     open: null, inside: f.x - hw >= 0 && f.x + hw <= vw && f.y - hh >= 0 && f.y + hh <= vh, tracked: true };
+}
+
+// 追っている目の輪郭を、目のモデルで出す。もっともらしくない時は使わない(開き具合は「測れません」のまま)
+async function withIris(m, vw, vh) {
+  const f = cam.follow, raw = await irisMeasure({ x: f.x, y: f.y, width: f.width, angle: f.angle }, vw, vh);
+  if (!raw) return m;
+  const got = correct(raw, cam.fix, f.angle), grow = got.width / f.width;
+  if (!(grow > 0.7 && grow < 1.4) || Math.hypot(got.center.x - f.x, got.center.y - f.y) > 0.35 * f.width) return m;
+  cam.raw = raw.open;
+  f.x += (got.center.x - f.x) * 0.3; f.y += (got.center.y - f.y) * 0.3; f.width *= 1 + (grow - 1) * 0.3;
+  const center = { x: f.x, y: f.y }, hw = (f.width * JUDGE.view) / 2, hh = hw * JUDGE.ratio;
+  return { ...m, a: got.a, b: got.b, outline: got.outline, open: got.open, center, width: f.width, rel: f.width / Math.min(vw, vh),
+    inside: f.x - hw >= 0 && f.x + hw <= vw && f.y - hh >= 0 && f.y + hh <= vh };
 }
 
 // ---- 撮る ----
@@ -253,7 +294,7 @@ function done(side, made) {
   showEye(side);
   const next = nextSide();
   if (next) {
-    Object.assign(cam, { side: next, smooth: null, follow: null, best: null, waitUntil: performance.now() + NEXT_WAIT_MS });
+    Object.assign(cam, { side: next, smooth: null, follow: null, best: null, fix: null, raw: null, waitUntil: performance.now() + NEXT_WAIT_MS });
     cam.judge.reset();
     say("guide", NAME[side] + "を撮りました");
     say("sub", "次は" + NAME[next] + "です。一度離して、顔の全体を映してから近づけてください");
@@ -306,5 +347,5 @@ document.addEventListener("visibilitychange", () => {
   else if (nextSide() && !$("camera").hidden) openCamera();
 });
 $("version").textContent = "版: " + VERSION;
-window.__eye = () => ({ camera: !!cam.stream, side: cam.side, eyes: Object.fromEntries(Object.entries(eyes).map(([k, v]) => [k, v && v.width])) });
+window.__eye = () => ({ camera: !!cam.stream, side: cam.side, iris: !!cam.iris, fix: cam.fix, eyes: Object.fromEntries(Object.entries(eyes).map(([k, v]) => [k, v && v.width])) });
 openCamera();

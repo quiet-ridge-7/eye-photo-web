@@ -61,6 +61,11 @@ try {
       const eye = (ids, x) => ids.forEach((p, i) => { list[p] = { x: (x + dx - (s.w / 2) * Math.cos((i * Math.PI) / 8)) / 1440, y: (800 + (s.open * s.w / 2) * Math.sin((i * Math.PI) / 8)) / 1920 }; });
       eye([33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246], 500); eye([362, 382, 381, 380, 374, 373, 390, 249, 263, 466, 388, 387, 386, 385, 384, 398], 940);
       return { faceLandmarks: [list] }; } };
+    // 目のモデルのまね: 左目(赤、拡大の中心)を、顔の点より開き具合を 0.08 高く返す
+    if (location.search.includes("iris=1")) window.__IRIS_FAKE__ = { async run(v, at, side, vw, vh) {
+      const { fromPoints } = await import("./capture.mjs"), s = window.__scene, z = s.zoom || 1, w = s.w * z, open = s.open + 0.08;
+      const points = Array.from({ length: 16 }, (_, i) => ({ x: 940 - (w / 2) * Math.cos((i * Math.PI) / 8), y: 800 + (open * w / 2) * Math.sin((i * Math.PI) / 8) }));
+      return fromPoints(points[0], points[8], points, vw, vh); } };
   ` });
   const open = async (query) => { await send("Page.navigate", { url: "http://" + host + "/" + query }); await sleep(900); };
   const st = () => ev("window.__eye()");
@@ -158,6 +163,36 @@ try {
   check("T35 読み込みが終わると、顔を探し始める", await until(`/顔が見つかりません/.test(document.getElementById("sub").textContent)`, 30000), await text("sub"));
   slow = false;
 
+  // 目のモデルがある時: 近づけて顔が消えても、輪郭を出して自動で撮る
+  const approach = () => ev(`new Promise((done) => { let z = 1; const id = setInterval(() => { z = Math.min(1.5, z + 0.015); window.__scene.zoom = z; if (z >= 1.5) { clearInterval(id); done(); } }, 100); })`);
+  await open("?fake=1&iris=1");
+  await scene({ noface: false, open: 0.3, zoom: 1, shake: true }); await sleep(2000);
+  const fixed = await st();
+  check("T36 顔が映っている間に、目のモデルとの差を覚える", fixed.iris && fixed.fix && Math.abs(fixed.fix.open + 0.08) < 0.01 && Math.abs(fixed.fix.width - 1) < 0.02 && /目のモデル: 0\.38/.test(await text("camInfo")), JSON.stringify(fixed) + " " + (await text("camInfo")));
+  await scene({ noface: true, shake: false, open: 0.1 });
+  await approach(); await sleep(2000);
+  check("T37 近づいた時に目を閉じていると、撮らずに「目を大きく開けてください」", (await st()).eyes.L === null && /目を大きく開けてください/.test(await text("sub")), (await text("sub")) + " " + (await text("camInfo")));
+  await scene({ open: 0.3 });
+  const near = await until(`!!window.__eye().eyes.L`, 6000);
+  const got2 = await st();
+  check("T38 開けると、顔が映らないまま自動で撮れて、大きく(約 1.5 倍)、開き具合も出る", near && Math.abs(got2.eyes.L - 330) <= 35 && /開き具合 0\.3[0-9]/.test(await text("infoL")), JSON.stringify(got2.eyes) + " " + (await text("infoL")) + " / " + (await text("sub")));
+  await scene({ zoom: 1, noface: false, open: 0.3 });
+
+  // 本物の目のモデルが読み込めて動くか(描いた目)
+  await open("?fake=1&deny=1");
+  const real2 = await ev(`(async () => {
+    const { createIris } = await import("./iris.mjs"), iris = await createIris(), rows = [];
+    for (const open of [0.08, 0.4]) {
+      const c = document.createElement("canvas"); c.width = 1440; c.height = 1920; const g = c.getContext("2d");
+      g.fillStyle = "rgb(198,150,125)"; g.fillRect(0, 0, 1440, 1920); g.translate(720, 900); const w = 500, h = open * w;
+      const lid = () => { g.beginPath(); g.moveTo(-w / 2, 0); g.bezierCurveTo(-w / 4, -h * 0.72, w / 4, -h * 0.72, w / 2, 0); g.bezierCurveTo(w / 4, h * 0.6, -w / 4, h * 0.6, -w / 2, 0); g.closePath(); };
+      lid(); g.fillStyle = "#e8e4e0"; g.fill(); g.save(); g.clip(); g.fillStyle = "#4b3020"; g.beginPath(); g.arc(0, 0, 95, 0, 7); g.fill(); g.restore(); lid(); g.strokeStyle = "#3c231c"; g.lineWidth = 12; g.stroke();
+      const m = await iris.run(c, { x: 720, y: 900, width: 500, angle: 0 }, "R", 1440, 1920);
+      rows.push({ points: m.outline.length, open: m.open, width: m.width });
+    }
+    return rows; })()`);
+  check("T39 本物の目のモデルが動き、描いた目を開くと開き具合が大きくなる", real2[0].points === 16 && real2[1].open > real2[0].open + 0.08 && real2[1].width > 300 && real2[1].width < 700, JSON.stringify(real2));
+
   await open("?fake=1&deny=1");
   await sleep(600);
   check("T19 カメラが許可されない時は、知らせて「撮り直す」を出す", /許可されていません/.test(await text("sub")) && await ev(`!document.getElementById("retry").hidden`), await text("sub"));
@@ -166,6 +201,7 @@ try {
   await open("");
   const real3 = await until(`/顔が見つかりません/.test(document.getElementById("sub").textContent)`, 30000);
   check("T20 本物の顔の部品が読み込めて、映像を調べる", real3, (await text("guide")) + " / " + (await text("sub")));
+  check("T40 本物の目のモデルも読み込まれる", await until(`window.__eye().iris`, 30000), await text("camInfo"));
 
   const real = errors.filter((e) => !/^(INFO:|[IW]\d{4} )/.test(e));
   check("T21 画面のエラーがない", real.length === 0, real.join(" | "));
