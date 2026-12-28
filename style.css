@@ -23,3 +23,4 @@ canvas { display: block; width: 100%; height: auto; background: var(--panel); bo
 #barFill { display: block; width: 0; height: 100%; background: var(--accent); }
 /* <video> は見せずに裏で動かす(display:none は、止まる恐れがあるので使わない) */
 #video { position: fixed; left: 0; bottom: 0; width: 2px; height: 2px; opacity: 0; pointer-events: none; }
+#times { white-space: pre-line; font-size: 14px; }

@@ -179,6 +179,15 @@ try {
   await scene({ boom: false }); await sleep(800);
   check("T33 中でエラーが出たら画面に出し、直れば続ける", boom === "エラー: boom" && (await text("sub")) !== boom, boom + " → " + (await text("sub")));
 
+  await open("?fake=1");
+  await sleep(2500);
+  const plain = await ev(`document.getElementById("times").hidden`);
+  await open("?fake=1&time=1");
+  await scene({ noface: false, open: 0.2 }); await sleep(3500);
+  const times = await text("times"), parts = (times.split("\n")[0].match(/\d+/g) || []).slice(1).map(Number);
+  check("T50 ?time=1 の時だけ、処理ごとの時間とコマ数を表示する", plain && /縮小 \d+ .*顔を探す \d+ .*合計 \d+/.test(times) && /カメラ \d+ コマ\/秒/.test(times) && parts.length === 11 && Math.abs(parts.slice(0, 10).reduce((a, b) => a + b, 0) - parts[10]) <= 6, JSON.stringify([plain, times]));
+  await scene({ noface: true, open: 0.3 });
+
   slow = true;
   await open("");
   await sleep(1500);
