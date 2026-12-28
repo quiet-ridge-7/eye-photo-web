@@ -47,7 +47,8 @@ try {
   const size = (width, height, mobile) => send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile });
   await size(390, 844, true);
   await send("Page.addScriptToEvaluateOnNewDocument", { source: `
-    window.__scene = { open: 0.3, w: 220, noface: false, shake: false }; window.__tracks = [];
+    window.__scene = { open: 0.3, w: 220, noface: false, shake: false }; window.__tracks = []; window.__reads = 0;
+    { const draw = CanvasRenderingContext2D.prototype.drawImage; CanvasRenderingContext2D.prototype.drawImage = function (source, ...rest) { if (source instanceof HTMLVideoElement) window.__reads++; return draw.call(this, source, ...rest); }; }
     navigator.mediaDevices.getUserMedia = async (c) => {
       if (window.__deny || location.search.includes("deny")) throw Object.assign(new Error("deny"), { name: "NotAllowedError" });
       window.__asked = c.video;
@@ -77,6 +78,8 @@ try {
   const scene = (o) => ev(`Object.assign(window.__scene, ${JSON.stringify(o)}); true`);
   const until = async (expression, ms = 12000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await ev(expression)) return true; await sleep(100); } return false; };
   const lines = () => ev(`(() => { const c = document.getElementById("zoom"), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let teal = 0, orange = 0; for (let i = 0; i < d.length; i += 4) { if (Math.abs(d[i] - 70) < 30 && Math.abs(d[i + 1] - 214) < 30 && Math.abs(d[i + 2] - 196) < 30) teal++; if (d[i] > 225 && Math.abs(d[i + 1] - 180) < 14 && Math.abs(d[i + 2] - 84) < 25) orange++; } return { teal, orange }; })()`);
+  // 2 秒の間の、1コマあたりの映像の読み出し回数
+  const readsPerFrame = async () => { const a = await ev("[window.__reads, window.__eye().frames]"); await sleep(2000); const b = await ev("[window.__reads, window.__eye().frames]"); return (b[0] - a[0]) / Math.max(1, b[1] - a[1]); };
   const colors = () => ev(`(() => { const c = document.getElementById("zoom"), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let red = 0, blue = 0; for (let i = 0; i < d.length; i += 4) { if (d[i] > 200 && d[i + 1] < 70 && d[i + 2] < 70) red++; if (d[i + 2] > 200 && d[i] < 70 && d[i + 1] < 70) blue++; } return { red, blue }; })()`);
   const shot = async (file) => { if (process.env.SHOT) fs.writeFileSync(path.join(process.env.SHOT, file), Buffer.from((await send("Page.captureScreenshot", { format: "png" })).result.data, "base64")); };
 
@@ -102,6 +105,8 @@ try {
   await scene({ open: 0.3, shake: true }); await sleep(2200);
   const high = await lines();
   check("T29 足りている時の輪郭は青緑で、警告の形は消える", high.teal > 300 && high.orange < 100 && await ev(`!document.getElementById("sub").classList.contains("warn")`), JSON.stringify(high));
+  const reads = await readsPerFrame();
+  check("T48 顔が映っている時、大きな映像の読み出しは、1コマで 2 回まで", reads > 0.5 && reads <= 2.1, reads.toFixed(2) + " 回");
   check("T8 動いている時は撮らない", (await st()).eyes.L === null, await text("sub"));
   const left = await colors();
   check("T9 拡大して見せるのは、左目(赤)だけ", left.red > 3000 && left.blue === 0, JSON.stringify(left));
@@ -156,8 +161,9 @@ try {
   await sleep(2500);
   check("T24 追っているだけ(輪郭が取れない)の時は、自動では撮らず、案内する", (await st()).eyes.L === null && /輪郭が取れません/.test(await text("sub")), (await text("sub")) + " " + JSON.stringify(await st()));
   check("T25 追っている間は「目を追っています」と出る", /目を追っています/.test(following), following);
-  const d0 = await ev("window.__detects"); await sleep(2000); const tried = (await ev("window.__detects")) - d0;
+  const d0 = await ev("window.__detects"), closeReads = await readsPerFrame(); const tried = (await ev("window.__detects")) - d0;   // 同じ 2 秒で測る(追い続けるのは 10 秒まで)
   check("T44 追っている間は、顔を探すのを 0.5 秒に 1 回にする", tried >= 2 && tried <= 5, "2 秒で " + tried + " 回");
+  check("T49 目を追っている時も、大きな映像の読み出しは、1コマで 2 回まで", closeReads > 0.3 && closeReads <= 2.1, closeReads.toFixed(2) + " 回");
   await click("now"); await sleep(1500);
   const grown = await st(), center = await ev(`(() => { const c = document.getElementById("rawL"), d = c.getContext("2d").getImageData(c.width / 2, c.height / 2, 1, 1).data; return [d[0], d[1], d[2]]; })()`);
   check("T26 「今すぐ撮る」で、近づいて大きくなった分(約 1.5 倍)で撮れる", Math.abs(grown.eyes.L - 330) <= 35 && center[0] > 200 && center[2] < 90 && /測れていません/.test(await text("infoL")), JSON.stringify([grown.eyes, center, await text("infoL")]));
@@ -229,10 +235,12 @@ try {
       const lid = () => { g.beginPath(); g.moveTo(-w / 2, 0); g.bezierCurveTo(-w / 4, -h * 0.72, w / 4, -h * 0.72, w / 2, 0); g.bezierCurveTo(w / 4, h * 0.6, -w / 4, h * 0.6, -w / 2, 0); g.closePath(); };
       lid(); g.fillStyle = "#e8e4e0"; g.fill(); g.save(); g.clip(); g.fillStyle = "#4b3020"; g.beginPath(); g.arc(0, 0, 95, 0, 7); g.fill(); g.restore(); lid(); g.strokeStyle = "#3c231c"; g.lineWidth = 12; g.stroke();
       const m = await iris.run(c, { x: 720, y: 900, width: 500, angle: 0 }, "R", 1440, 1920);
-      rows.push({ points: m.outline.length, open: m.open, width: m.width });
+      const half = document.createElement("canvas"); half.width = 720; half.height = 960; half.getContext("2d").drawImage(c, 0, 0, 720, 960);
+      const n = await iris.run(half, { x: 720, y: 900, width: 500, angle: 0 }, "R", 1440, 1920);
+      rows.push({ points: m.outline.length, open: m.open, width: m.width, half: Math.abs(n.open - m.open) < 0.03 && Math.abs(n.width - m.width) < 20 && Math.abs(n.center.x - m.center.x) < 15 });
     }
     return rows; })()`);
-  check("T39 本物の目のモデルが動き、描いた目を開くと開き具合が大きくなる", real2[0].points === 16 && real2[1].open > real2[0].open + 0.08 && real2[1].width > 300 && real2[1].width < 700, JSON.stringify(real2));
+  check("T39 本物の目のモデルが動き、描いた目を開くと開き具合が大きくなる(縮めた絵を渡しても同じ)", real2[0].half && real2[1].half && real2[0].points === 16 && real2[1].open > real2[0].open + 0.08 && real2[1].width > 300 && real2[1].width < 700, JSON.stringify(real2));
   }
 
   await open("?fake=1&deny=1");

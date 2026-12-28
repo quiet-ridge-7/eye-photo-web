@@ -61,6 +61,7 @@ export const better = (a, b) => !b || (a.open ?? -1) > (b.open ?? -1) || ((a.ope
 
 // 1コマごとに update する。keep: このコマを持ち替える、done: 持っているコマに決める、progress: 決めるまでの進み(0〜1)
 // 近づけている間、条件を満たすコマのうち、目が一番大きく写ったもの(同じくらいなら一番開いたもの)を持ち続ける
+// sharp: くっきりさ。null は調べていないコマ(ぼけの判定をしない)
 export function createJudge(opt = JUDGE) {
   let anchor = null, peak = 0, best = null, top = 0, since = 0, lost = null, away = null;
   const reset = () => { anchor = null; peak = 0; best = null; top = 0; since = 0; lost = null; away = null; };
@@ -77,13 +78,13 @@ export function createJudge(opt = JUDGE) {
       if (!(m.open >= opt.open)) return out("closed");
       if (!anchor || Math.hypot(m.center.x - anchor.x, m.center.y - anchor.y) > opt.move * m.width) { anchor = { ...m.center, at: t }; return out("moving"); }
       if (t - anchor.at < opt.stillMs) return out("moving");
-      peak = Math.max(sharp, peak * 0.995);
+      if (sharp !== null) peak = Math.max(sharp, peak * 0.995);
       const wait = () => (top >= opt.near * (m.width / m.rel) ? opt.waitNearMs : opt.waitFarMs);
       const progress = () => Math.min(1, (t - since) / wait());
-      if (sharp < (best ? best.sharp : peak) * opt.sharp) return out("blur", best ? { progress: progress(), done: t - since >= wait() } : {});
+      if (sharp !== null && sharp < (best?.sharp || peak) * opt.sharp) return out("blur", best ? { progress: progress(), done: t - since >= wait() } : {});
       const bigger = !best || m.width > top * (1 + opt.bigger);
-      const keep = bigger || (m.width >= top * (1 - opt.bigger) && better({ open: m.open, sharp }, best));
-      if (keep) best = { open: m.open, sharp };
+      const keep = bigger || (m.width >= top * (1 - opt.bigger) && better({ open: m.open, sharp: sharp ?? 0 }, best));
+      if (keep) best = { open: m.open, sharp: sharp ?? 0 };
       if (bigger) { top = m.width; since = t; }
       return { why: "hold", progress: progress(), keep, done: t - since >= wait() };
     },

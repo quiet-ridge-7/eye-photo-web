@@ -43,7 +43,7 @@ async function load() {
   mid.width = mid.height = IRIS.size;
   const input = new Float32Array(IRIS.size * IRIS.size * 3);
   return {
-    // source(映像や canvas)の、at の目の輪郭を返す
+    // source(映像全体を写した絵。縮めてあってもよい)の、at の目の輪郭を返す。at と結果は、映像の画素で表す
     async run(source, at, side, vw, vh) {
       const k = IRIS.size / (at.width * IRIS.scale);
       m.setTransform(1, 0, 0, 1, 0, 0); m.clearRect(0, 0, IRIS.size, IRIS.size);
@@ -51,7 +51,7 @@ async function load() {
       m.translate(IRIS.size / 2, IRIS.size / 2);
       if (side === "L") m.scale(-1, 1);   // モデルは片方の目の向きで作られているので、反対の目は左右を返して入れる
       m.rotate(-at.angle); m.scale(k, k); m.translate(-at.x, -at.y);
-      m.drawImage(source, 0, 0);
+      m.drawImage(source, 0, 0, vw, vh);
       g.clearRect(0, 0, IRIS.size, IRIS.size); g.drawImage(mid, 0, 0);
       const rgba = g.getImageData(0, 0, IRIS.size, IRIS.size).data;
       for (let i = 0; i < IRIS.size * IRIS.size; i++) for (let j = 0; j < 3; j++) input[i * 3 + j] = rgba[i * 4 + j] / 255;
