@@ -4,7 +4,7 @@ import { createJudge, measure, sharpness, better, EYE, JUDGE } from "./capture.m
 import { createIris, calibrate, correct } from "./iris.mjs";
 import { STACK, stack } from "./stack.mjs";
 
-export const VERSION = "P13";
+export const VERSION = "P14";
 const $ = (id) => document.getElementById(id);
 const video = $("video"), zoom = $("zoom"), zctx = zoom.getContext("2d"), inset = $("inset"), ictx = inset.getContext("2d");
 const probe = document.createElement("canvas"), pctx = probe.getContext("2d", { willReadFrequently: true });   // くっきりさを調べる小さな板
@@ -12,10 +12,19 @@ const look = document.createElement("canvas"), lctx = look.getContext("2d", { wi
 look.width = windowSize().w; look.height = windowSize().h;
 lctx.imageSmoothingQuality = "high";   // 細かい模様(まつ毛)が、縮めた時に別の模様に化けないように
 probe.width = 240; probe.height = Math.round(240 * JUDGE.ratio);
+// 大きな映像を毎コマそのまま読むと重いので、いったん小さい板(読み出さない板)に写してから読む
+const small = document.createElement("canvas"), sctx = small.getContext("2d");   // 顔を調べる、縮めた絵
+const probeMid = document.createElement("canvas"), pmctx = probeMid.getContext("2d");
+const lookMid = document.createElement("canvas"), lmctx = lookMid.getContext("2d");
+probeMid.width = probe.width; probeMid.height = probe.height;
+lookMid.width = look.width; lookMid.height = look.height;
+lmctx.imageSmoothingQuality = "high";
 
 const ORDER = ["L", "R"], NAME = { L: "左目", R: "右目" }, FILE = { L: "left", R: "right" };
 const STALL_MS = 2500;       // 映像がこの時間進まなければ、「映像を表示」を出す
-const CALIB_MS = 300;        // 顔が映っている間に、目のモデルと比べる間隔
+const ANALYZE_MAX = 960;     // 顔を調べる絵の、長い辺(保存する画像は、映像の画素のまま)
+const TEMPLATE_MS = 150;     // 追うための見本を作り直す間隔
+const CALIB_MS = 1000;       // 顔が映っている間に、目のモデルと比べる間隔
 const CALIB_OPEN = 0.2;      // この開き具合以上の時だけ比べる(閉じた目で比べると、ずれる)
 const BURST_MS = 500;        // 「今すぐ撮る」で、コマを選ぶ時間
 const NEXT_WAIT_MS = 1800;   // 左目を撮った後、右目を撮り始めるまでの間
@@ -30,7 +39,7 @@ const WHY = {
   blur: "ピントが合っていません。少し離して止まってください",
   hold: "撮れています。ピントが合う一番近い所まで、ゆっくり近づけて止まってください",
 };
-const cam = { session: 0, side: "L", stream: null, model: null, judge: createJudge(), smooth: null, last: null, follow: null, best: null, recent: [], pool: [], ticks: [], busy: false, burst: 0, at: -1, movedAt: 0, waitUntil: 0, audio: null, iris: null, irisError: "", fix: null, fixAt: 0, raw: null };
+const cam = { session: 0, side: "L", stream: null, model: null, judge: createJudge(), smooth: null, last: null, follow: null, best: null, recent: [], pool: [], ticks: [], cost: 0, busy: false, burst: 0, at: -1, movedAt: 0, waitUntil: 0, audio: null, iris: null, irisError: "", fix: null, fixAt: 0, raw: null };
 const eyes = { L: null, R: null };
 const nextSide = () => ORDER.find((s) => !eyes[s]) || null;
 const say = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
@@ -89,7 +98,9 @@ async function openCamera() {
     cam.movedAt = performance.now();
     const loop = async () => {
       if (session !== cam.session) return;
+      const at = cam.at, started = performance.now();
       try { await frameStep(session); } catch (e) { console.warn(e); say("sub", "エラー: " + e.message); }
+      if (cam.at !== at) cam.cost += (performance.now() - started - cam.cost) * 0.1;   // 1コマの処理にかかった時間(ならした値)
       requestAnimationFrame(loop);
     };
     loop();
@@ -140,7 +151,10 @@ async function frameStep(session) {
     say("camInfo", "映像: " + vw + " × " + vh + " 画素");
     return;
   }
-  const lm = cam.model.detectForVideo(video, now)?.faceLandmarks?.[0];
+  const shrink = Math.min(1, ANALYZE_MAX / Math.max(vw, vh)), sw = Math.round(vw * shrink), sh = Math.round(vh * shrink);
+  if (small.width !== sw || small.height !== sh) { small.width = sw; small.height = sh; }
+  sctx.drawImage(video, 0, 0, sw, sh);
+  const lm = cam.model.detectForVideo(small, now)?.faceLandmarks?.[0];   // 点は割合で返るので、映像の大きさに直せる
   let m = lm ? measure(lm, cam.side, vw, vh) : null;
   if (m) {
     remember(m, now);
@@ -163,9 +177,12 @@ async function frameStep(session) {
   if (now < cam.waitUntil) return;   // 次の目に移る間は、撮らない
   headline();
   let sharp = 0;
-  if (m?.inside) {
+  // くっきりさは、使えそうなコマだけ調べる
+  if (m?.inside && (cam.burst || (m.open !== null && m.open >= JUDGE.open * STACK.open))) {
     const w = m.width * JUDGE.view, h = w * JUDGE.ratio;
-    pctx.drawImage(video, m.center.x - w / 2, m.center.y - h / 2, w, h, 0, 0, probe.width, probe.height);
+    pmctx.clearRect(0, 0, probe.width, probe.height);
+    pmctx.drawImage(video, m.center.x - w / 2, m.center.y - h / 2, w, h, 0, 0, probe.width, probe.height);
+    pctx.clearRect(0, 0, probe.width, probe.height); pctx.drawImage(probeMid, 0, 0);
     sharp = sharpness(pctx.getImageData(0, 0, probe.width, probe.height).data, probe.width, probe.height);
   }
   if (cam.burst) {   // 「今すぐ撮る」を押した後の、短い間で一番いいコマを選ぶ
@@ -185,7 +202,7 @@ async function frameStep(session) {
   }
   say("sub", (m?.tracked ? "目を追っています。" : "") + WHY[r.why]);
   $("sub").classList.toggle("warn", r.why === "closed");
-  say("camInfo", "映像: " + vw + " × " + vh + " 画素 / 毎秒 " + cam.ticks.length + " コマ" + (m ? " / 目の横幅: " + Math.round(m.width) + " 画素 / 開き具合(縦÷横): " + (m.open === null ? "測れません" : m.open.toFixed(2) + "(" + JUDGE.open + " 以上で撮ります)") : "") + (cam.irisError ? " / 目のモデル: 使えません(" + cam.irisError + ")" : cam.iris ? (cam.raw === null ? " / 目のモデル: 準備できました" : " / 目のモデル: " + cam.raw.toFixed(2)) : " / 目のモデル: 読み込み中") + (cam.best ? " / 撮れている一番大きい目: " + cam.best.width + " 画素" : ""));
+  say("camInfo", "映像: " + vw + " × " + vh + " 画素 / 毎秒 " + cam.ticks.length + " コマ(処理 " + Math.round(cam.cost) + " ミリ秒)" + (m ? " / 目の横幅: " + Math.round(m.width) + " 画素 / 開き具合(縦÷横): " + (m.open === null ? "測れません" : m.open.toFixed(2) + "(" + JUDGE.open + " 以上で撮ります)") : "") + (cam.irisError ? " / 目のモデル: 使えません(" + cam.irisError + ")" : cam.iris ? (cam.raw === null ? " / 目のモデル: 準備できました" : " / 目のモデル: " + cam.raw.toFixed(2)) : " / 目のモデル: 読み込み中") + (cam.best ? " / 撮れている一番大きい目: " + cam.best.width + " 画素" : ""));
   $("barFill").style.width = Math.round(r.progress * 100) + "%";
   if (r.done && cam.best) capture();
 }
@@ -193,14 +210,16 @@ async function frameStep(session) {
 // ---- 顔が全部映らなくなった後も、目を追う ----
 function lookAt(x, y, width) {
   const unit = (width * JUDGE.view) / FOLLOW.tw, w = unit * look.width, h = unit * look.height;
-  lctx.clearRect(0, 0, look.width, look.height);
-  lctx.drawImage(video, x - w / 2, y - h / 2, w, h, 0, 0, look.width, look.height);
+  lmctx.clearRect(0, 0, look.width, look.height);
+  lmctx.drawImage(video, x - w / 2, y - h / 2, w, h, 0, 0, look.width, look.height);
+  lctx.clearRect(0, 0, look.width, look.height); lctx.drawImage(lookMid, 0, 0);
   const d = lctx.getImageData(0, 0, look.width, look.height).data, g = new Float32Array(look.width * look.height);
   for (let i = 0; i < g.length; i++) g[i] = 0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2];
   return g;
 }
 function remember(m, now) {
-  cam.follow = { x: m.center.x, y: m.center.y, width: m.width, angle: Math.atan2(m.b.y - m.a.y, m.b.x - m.a.x), seen: now, template: crop(lookAt(m.center.x, m.center.y, m.width), 0, 0) };
+  const old = cam.follow, fresh = old && now - old.made < TEMPLATE_MS;
+  cam.follow = { x: m.center.x, y: m.center.y, width: m.width, angle: Math.atan2(m.b.y - m.a.y, m.b.x - m.a.x), seen: now, made: fresh ? old.made : now, template: fresh ? old.template : crop(lookAt(m.center.x, m.center.y, m.width), 0, 0) };
 }
 function followStep(vw, vh) {
   const f = cam.follow, windows = FOLLOW.scales.map((scale) => ({ scale, data: lookAt(f.x, f.y, f.width * scale) }));
@@ -310,7 +329,7 @@ function drawZoom(m, vw, vh) {
   if (inset.height !== height) inset.height = height;
   inset.hidden = false;
   ictx.setTransform(-1, 0, 0, 1, inset.width, 0);
-  ictx.drawImage(video, 0, 0, inset.width, inset.height);
+  ictx.drawImage(small, 0, 0, inset.width, inset.height);
   ictx.strokeStyle = "#46d6c4"; ictx.lineWidth = 3;
   ictx.strokeRect((m.center.x - w / 2) * k, (m.center.y - h / 2) * k, w * k, h * k);
 }

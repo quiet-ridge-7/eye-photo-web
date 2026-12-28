@@ -38,17 +38,21 @@ async function load() {
   const model = await loadAndCompile(new URL("./models/iris_landmark.tflite", import.meta.url).href, { accelerator: "wasm" });
   const c = document.createElement("canvas"), g = c.getContext("2d", { willReadFrequently: true });
   c.width = c.height = IRIS.size;
+  // 大きな映像は、いったん読み出さない板に写してから読む(軽くするため)
+  const mid = document.createElement("canvas"), m = mid.getContext("2d");
+  mid.width = mid.height = IRIS.size;
   const input = new Float32Array(IRIS.size * IRIS.size * 3);
   return {
     // source(映像や canvas)の、at の目の輪郭を返す
     async run(source, at, side, vw, vh) {
       const k = IRIS.size / (at.width * IRIS.scale);
-      g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, IRIS.size, IRIS.size);
-      g.imageSmoothingQuality = "high";
-      g.translate(IRIS.size / 2, IRIS.size / 2);
-      if (side === "L") g.scale(-1, 1);   // モデルは片方の目の向きで作られているので、反対の目は左右を返して入れる
-      g.rotate(-at.angle); g.scale(k, k); g.translate(-at.x, -at.y);
-      g.drawImage(source, 0, 0);
+      m.setTransform(1, 0, 0, 1, 0, 0); m.clearRect(0, 0, IRIS.size, IRIS.size);
+      m.imageSmoothingQuality = "high";
+      m.translate(IRIS.size / 2, IRIS.size / 2);
+      if (side === "L") m.scale(-1, 1);   // モデルは片方の目の向きで作られているので、反対の目は左右を返して入れる
+      m.rotate(-at.angle); m.scale(k, k); m.translate(-at.x, -at.y);
+      m.drawImage(source, 0, 0);
+      g.clearRect(0, 0, IRIS.size, IRIS.size); g.drawImage(mid, 0, 0);
       const rgba = g.getImageData(0, 0, IRIS.size, IRIS.size).data;
       for (let i = 0; i < IRIS.size * IRIS.size; i++) for (let j = 0; j < 3; j++) input[i * 3 + j] = rgba[i * 4 + j] / 255;
       const tensor = new Tensor(input, [1, IRIS.size, IRIS.size, 3]);
