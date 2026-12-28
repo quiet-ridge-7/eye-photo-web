@@ -1,7 +1,7 @@
-// stack.mjs — 一番開いたコマの前後のコマを、位置を合わせて平均し、ざらつき(ノイズ)を減らす(画面を使わない)
-// before, after: 基準のコマの直前と直後に重ねる数。size: 目の大きさがこの割合より違うコマは使わない
+// stack.mjs — 一番開いたコマと、その直後に届くコマを、位置を合わせて平均し、ざらつき(ノイズ)を減らす(画面を使わない)
+// after: 基準のコマの直後に届くコマを、いくつ重ねるか。size: 目の大きさがこの割合より違うコマは使わない
 // open: 開き具合が基準のこの割合未満のコマは使わない(まばたき)。search: 位置を探す幅(画素)。reject: 外すコマの目安(ずれの中央値の何倍か)
-export const STACK = { before: 1, after: 1, size: 0.04, open: 0.9, search: 12, reject: 1.6, floor: 900 };   // floor: 違いがこれ以下(明るさの差の 2 乗の平均)のコマは外さない
+export const STACK = { after: 2, size: 0.04, open: 0.9, search: 12, reject: 1.6, floor: 900 };   // floor: 違いがこれ以下(明るさの差の 2 乗の平均)のコマは外さない
 
 export function toGray(rgba, w, h) {
   const g = new Float32Array(w * h);

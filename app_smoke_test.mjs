@@ -119,6 +119,8 @@ try {
   check("T10 条件がそろうと、左目が自動で撮れる", await until(`!!window.__eye().eyes.L`, 8000));
   const green = await ev(`(() => { const c = document.getElementById("rawL"), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 1] > 200 && d[i] < 90 && d[i + 2] < 90) n++; return n; })()`);
   check("T30 残るのは、目が一番大きく開いた時のコマ(平均しない)", green > 300 && /開き具合 0\.40/.test(await text("infoL")), green + " / " + (await text("infoL")));
+  const gaps = (await st()).gaps;
+  check("T51 重ねるのは、一番良いコマの直後に続けて届いた 2 コマ", gaps?.length === 2 && gaps[0] > 0 && gaps[1] > gaps[0] && gaps[1] < 250, JSON.stringify(gaps));
   await sleep(300);
   check("T11 続けて右目に移る(カメラは動いたまま、すぐには撮らない)", (await st()).camera && (await st()).side === "R" && (await st()).eyes.R === null && /左目を撮りました/.test(await text("guide")) && /次は右目/.test(await text("sub")), (await text("guide")) + " / " + (await text("sub")));
   await sleep(500);
@@ -230,7 +232,7 @@ try {
   // 模様のない肌の所の、ばらつき(標準偏差)。1コマでは約 17
   const spread = await ev(`(() => { const c = document.getElementById("rawL"), d = c.getContext("2d").getImageData(8, 8, 32, 22).data; const v = []; for (let i = 0; i < d.length; i += 4) v.push(d[i]); const m = v.reduce((a, b) => a + b) / v.length; return Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / v.length); })()`);
   const used = Number(((await text("infoL")).match(/(\d+) コマを重ねて/) || [])[1]);
-  check("T42 前後の 1 コマを重ねて、ざらつきが減る(切り出し用の板は使い回す)", used === 3 && spread < 14.5 && (await st()).pool <= 5, "重ねた数 " + used + " ばらつき " + spread);
+  check("T42 直後の 2 コマを重ねて、ざらつきが減る(切り出し用の板は使い回す)", used === 3 && spread < 14.5 && (await st()).pool <= 5, "重ねた数 " + used + " ばらつき " + spread);
   await scene({ noisy: false });
 
   if (on("本物")) {
