@@ -4,7 +4,7 @@ import { createJudge, measure, sharpness, better, EYE, JUDGE } from "./capture.m
 import { createIris, calibrate, correct } from "./iris.mjs";
 import { STACK, stack } from "./stack.mjs";
 
-export const VERSION = "P16";
+export const VERSION = "P17";
 const $ = (id) => document.getElementById(id);
 const video = $("video"), zoom = $("zoom"), zctx = zoom.getContext("2d"), inset = $("inset"), ictx = inset.getContext("2d");
 const probe = document.createElement("canvas"), pctx = probe.getContext("2d", { willReadFrequently: true });   // くっきりさを調べる小さな板

@@ -15,7 +15,7 @@ check("C2 右目と左目は別の点", measure(lm(500, 800, 220, 0.3, "R"), "R"
 const run = (frames) => { const j = createJudge(); let r, done = false, kept = -1; frames.forEach((f, i) => { r = j.update(i * 100, f.m, f.sharp ?? 100); done ||= r.done; if (r.keep) kept = i; }); return { ...r, done, kept }; };
 const still = (n, extra = {}) => Array.from({ length: n }, () => ({ m: m(extra) }));
 // 220 画素は短い辺の 15%(まだ遠い)、340 画素は 24%(十分近い)
-check("C3 遠い時は 3 秒待ち、十分近い時は 1.5 秒で決める", !run(still(32)).done && run(still(36)).done && !run(still(18, { w: 340 })).done && run(still(20, { w: 340 })).done);
+check("C3 遠い時は 1.5 秒待ち、十分近い時は 0.5 秒で決める", !run(still(17)).done && run(still(20)).done && !run(still(7, { w: 340 })).done && run(still(10, { w: 340 })).done);
 for (const [name, value, why] of [["顔がない", null, "noface"], ["端で切れる", m({ cx: 1400 }), "out"], ["小さい", m({ w: 160 }), "small"], ["目を閉じた", m({ open: 0.08 }), "closed"]]) {
   const r = run([...still(8), { m: value }]);
   check("C4 " + name + "コマは使わない", r.why === why && !r.done && r.kept < 8, JSON.stringify(r));
@@ -30,7 +30,7 @@ check("C8 大きさと開きが同じなら、くっきりした方を持つ", J
 const k = createJudge(); [0, 100, 200].forEach((t) => k.update(t, m({ open: 0.3 }), 100));
 const picks = [[300, { open: 0.3 }], [400, { open: 0.4 }], [500, { open: 0.39 }], [600, { open: 0.3, w: 235 }], [700, { open: 0.45, w: 222 }], [800, { open: 0.33, w: 232 }]].map(([t, o]) => k.update(t, m(o), 100).keep);
 check("C10 大きく写ったコマを優先し、同じくらいの大きさなら開いた方", JSON.stringify(picks) === "[true,true,false,true,false,true]", JSON.stringify(picks));
-const grow = createJudge(); const seen = Array.from({ length: 80 }, (_, i) => grow.update(i * 100, m({ w: 220 * (1 + i * 0.012) }), 100));
+const grow = createJudge(); const seen = Array.from({ length: 80 }, (_, i) => grow.update(i * 100, m({ w: 220 * 1.012 ** i }), 100));
 check("C11 近づけ続けている間は、決めずに持ち替え続ける", seen.every((r) => !r.done) && seen.slice(-8).some((r) => r.keep), JSON.stringify(seen.at(-1)));
 check("C15 撮れた後に目が見えなくなったら、持っているコマに決める", run([...still(8), ...Array(17).fill({ m: null })]).done && !run(Array(30).fill({ m: null })).done);
 check("C16 撮れた後に離したら、持っているコマに決める", run([...still(8, { w: 340 }), ...still(8, { w: 200 })]).done);

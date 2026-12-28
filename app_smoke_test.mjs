@@ -190,7 +190,7 @@ try {
 
   // 遠くで撮れた後に近づけると、大きい方が残る
   await open("?fake=1&iris=1");
-  await scene({ noface: false, open: 0.3, zoom: 1, shake: false }); await sleep(1500);
+  await scene({ noface: false, open: 0.3, zoom: 1, shake: false }); await until(`/一番大きい目/.test(document.getElementById("camInfo").textContent)`, 5000);
   const far = await text("camInfo");
   await scene({ noface: true }); await approach();
   await until(`!!window.__eye().eyes.L`, 9000);
