@@ -163,7 +163,7 @@ try {
   check("T25 追っている間は「目を追っています」と出る", /目を追っています/.test(following), following);
   const d0 = await ev("window.__detects"), closeReads = await readsPerFrame(); const tried = (await ev("window.__detects")) - d0;   // 同じ 2 秒で測る(追い続けるのは 10 秒まで)
   check("T44 追っている間は、顔を探すのを 0.5 秒に 1 回にする", tried >= 2 && tried <= 5, "2 秒で " + tried + " 回");
-  check("T49 目を追っている時も、大きな映像の読み出しは、1コマで 2 回まで", closeReads > 0.3 && closeReads <= 2.1, closeReads.toFixed(2) + " 回");
+  check("T49 目を追っている時は、全体を縮めるのは時々だけで、読み出しはほぼ 1コマ 1 回", closeReads > 0.3 && closeReads <= 1.25, closeReads.toFixed(2) + " 回");
   await click("now"); await sleep(1500);
   const grown = await st(), center = await ev(`(() => { const c = document.getElementById("rawL"), d = c.getContext("2d").getImageData(c.width / 2, c.height / 2, 1, 1).data; return [d[0], d[1], d[2]]; })()`);
   check("T26 「今すぐ撮る」で、近づいて大きくなった分(約 1.5 倍)で撮れる", Math.abs(grown.eyes.L - 330) <= 35 && center[0] > 200 && center[2] < 90 && /測れていません/.test(await text("infoL")), JSON.stringify([grown.eyes, center, await text("infoL")]));
@@ -246,7 +246,11 @@ try {
       const m = await iris.run(c, { x: 720, y: 900, width: 500, angle: 0 }, "R", 1440, 1920);
       const half = document.createElement("canvas"); half.width = 720; half.height = 960; half.getContext("2d").drawImage(c, 0, 0, 720, 960);
       const n = await iris.run(half, { x: 720, y: 900, width: 500, angle: 0 }, "R", 1440, 1920);
-      rows.push({ points: m.outline.length, open: m.open, width: m.width, half: Math.abs(n.open - m.open) < 0.03 && Math.abs(n.width - m.width) < 20 && Math.abs(n.center.x - m.center.x) < 15 });
+      // 目の周りだけを切り出して縮めた絵でも、同じ結果
+      const box = { x: 20, y: 200, w: 1408, h: 1408 }, q = document.createElement("canvas"); q.width = 704; q.height = 704; q.getContext("2d").drawImage(c, box.x, box.y, box.w, box.h, 0, 0, 704, 704);
+      const p = await iris.run(q, { x: 720, y: 900, width: 500, angle: 0 }, "R", 1440, 1920, box);
+      const same = (v) => Math.abs(v.open - m.open) < 0.03 && Math.abs(v.width - m.width) < 20 && Math.abs(v.center.x - m.center.x) < 15;
+      rows.push({ points: m.outline.length, open: m.open, width: m.width, half: same(n) && same(p) });
     }
     return rows; })()`);
   check("T39 本物の目のモデルが動き、描いた目を開くと開き具合が大きくなる(縮めた絵を渡しても同じ)", real2[0].half && real2[1].half && real2[0].points === 16 && real2[1].open > real2[0].open + 0.08 && real2[1].width > 300 && real2[1].width < 700, JSON.stringify(real2));
